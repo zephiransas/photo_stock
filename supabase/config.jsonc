@@ -4,12 +4,13 @@
   // https://supabase.com/docs/guides/local-development/cli/config
   // A string used to distinguish different Supabase projects on the same host. Defaults to the
   // working directory name when running `supabase init`.
+  // ポートは 553xx(別プロジェクトのローカル Supabase が 543xx を使っているため)
   "project_id": "photo_stock",
 
   "api": {
     "enabled": true,
     // Port to use for the API URL.
-    "port": 54321,
+    "port": 55321,
     // Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
     // endpoints. `public` and `graphql_public` schemas are included by default.
     "schemas": ["public", "graphql_public"],
@@ -38,9 +39,9 @@
 
   "db": {
     // Port to use for the local database URL.
-    "port": 54322,
+    "port": 55322,
     // Port used by db diff command to initialize the shadow database.
-    "shadow_port": 54320,
+    "shadow_port": 55320,
     // Maximum amount of time to wait for health check when starting the local database.
     "health_timeout": "2m",
     // The database major version to use. This has to be the same as your remote database's. Run `SHOW
@@ -52,7 +53,7 @@
     "pooler": {
       "enabled": false,
       // Port to use for the local connection pooler.
-      "port": 54329,
+      "port": 55329,
       // Specifies when a server connection can be reused by other clients.
       // Configure one of the supported pooler modes: `transaction`, `session`.
       "pool_mode": "transaction",
@@ -110,7 +111,7 @@
   "studio": {
     "enabled": true,
     // Port to use for Supabase Studio.
-    "port": 54323,
+    "port": 55323,
     // External URL of the API server that frontend connects to.
     "api_url": "http://127.0.0.1",
     // OpenAI API Key to use for Supabase AI in the Supabase Studio.
@@ -122,10 +123,10 @@
   "local_smtp": {
     "enabled": true,
     // Port to use for the email testing server web interface.
-    "port": 54324,
+    "port": 55324,
     // Uncomment to expose additional ports for testing user applications that send emails.
-    // "smtp_port": 54325,
-    // "pop3_port": 54326,
+    // "smtp_port": 55325,
+    // "pop3_port": 55326,
     // "admin_email": "admin@email.com",
     // "sender_name": "Admin",
   },
@@ -135,15 +136,17 @@
     // The maximum file size allowed (e.g. "5MB", "500KB").
     "file_size_limit": "50MiB",
 
-    // Uncomment to configure local storage buckets
-    // "buckets": {
-    //   "images": {
-    //     "public": false,
-    //     "file_size_limit": "50MiB",
-    //     "allowed_mime_types": ["image/png", "image/jpeg"],
-    //     "objects_path": "./images"
-    //   }
-    // },
+    // ローカル開発用のバケット(本番は AWS S3。README 参照)
+    "buckets": {
+      // 公開写真の縮小版(IMAGE_BASE_URL で配信)
+      "photos-public": {
+        "public": true
+      },
+      // 元画像と非公開写真の縮小版
+      "photos-private": {
+        "public": false
+      }
+    },
 
     // Allow connections via S3 compatible clients
     "s3_protocol": {
@@ -456,7 +459,7 @@
     // `oneshot` — fallback mode if hot reload causes issues (e.g. in large repos or with symlinks).
     "policy": "per_worker",
     // Port to attach the Chrome inspector for debugging edge functions.
-    "inspector_port": 8083,
+    "inspector_port": 8183,
     // The Deno major version to use.
     "deno_version": 2,
 
@@ -467,7 +470,7 @@
 
   "analytics": {
     "enabled": true,
-    "port": 54327,
+    "port": 55327,
     // Configure one of the supported backends: `postgres`, `bigquery`.
     "backend": "postgres"
   },

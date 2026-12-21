@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "import:flickr": "tsx scripts/import-flickr.ts"
+    "import:flickr": "tsx scripts/import-flickr.ts",
+    "seed:local": "tsx scripts/make-sample-export.ts .sample-export && tsx scripts/import-flickr.ts --export-dir .sample-export"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",

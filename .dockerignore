@@ -6,3 +6,4 @@ node_modules
 supabase/.temp
 import-failures-*.json
 *.md
+.sample-export

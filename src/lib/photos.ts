@@ -3,7 +3,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import { supabase } from "./supabase";
 import { srcSet, variantUrl } from "./images";
 
-// DB へのアクセスはすべてここを通す。'use cache' で結果をサーバーのメモリに 1 時間キャッシュするので、
+// DB へのアクセスはすべてここを通す。'use cache' で結果をサーバーのメモリにキャッシュする(期間は next.config.ts の "photos"。本番 1 時間)ので、
 // アクセスが多くても Supabase へのクエリはほとんど発生しない。
 // 写真を追加・更新したら revalidateTag("photos") でキャッシュを捨てられる。
 
@@ -69,7 +69,7 @@ const CARD_COLUMNS = "id, title, width, height";
 
 function imageBaseUrl() {
   const url = process.env.IMAGE_BASE_URL;
-  if (!url) throw new Error("IMAGE_BASE_URL が設定されていません");
+  if (!url) throw new Error("IMAGE_BASE_URL が設定されていません。.env.local を確認してください");
   return url;
 }
 
@@ -102,7 +102,7 @@ export function isUuid(value: string) {
 // フォトストリーム: 投稿日時の新しい順
 export async function getStreamPage(cursor: string | null): Promise<Page> {
   "use cache";
-  cacheLife("hours");
+  cacheLife("photos");
   cacheTag("photos");
 
   let cursorPostedAt: string | null = null;
@@ -133,7 +133,7 @@ export async function getStreamPage(cursor: string | null): Promise<Page> {
 
 export async function getPhoto(id: string): Promise<PhotoDetail | null> {
   "use cache";
-  cacheLife("hours");
+  cacheLife("photos");
   cacheTag("photos");
 
   if (!isUuid(id)) return null;
@@ -177,7 +177,7 @@ export async function getPhoto(id: string): Promise<PhotoDetail | null> {
 
 export async function getAlbums(): Promise<AlbumSummary[]> {
   "use cache";
-  cacheLife("hours");
+  cacheLife("photos");
   cacheTag("photos");
 
   const db = supabase();
@@ -222,7 +222,7 @@ export async function getAlbum(
   id: string,
 ): Promise<{ id: string; title: string; description: string; photoCount: number } | null> {
   "use cache";
-  cacheLife("hours");
+  cacheLife("photos");
   cacheTag("photos");
 
   if (!isUuid(id)) return null;
@@ -239,7 +239,7 @@ export async function getAlbum(
 // アルバム内の写真: アルバムで指定された並び順
 export async function getAlbumPage(albumId: string, cursor: string | null): Promise<Page> {
   "use cache";
-  cacheLife("hours");
+  cacheLife("photos");
   cacheTag("photos");
 
   if (!isUuid(albumId)) return { photos: [], nextCursor: null };

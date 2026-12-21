@@ -43,3 +43,6 @@ next-env.d.ts
 
 # Flickr 移行スクリプトの失敗ログ
 import-failures-*.json
+
+# ローカル開発用のサンプルデータ(pnpm seed:local が作る)
+.sample-export/

@@ -87,8 +87,31 @@ Route53 に `photo.zephiransas.com` → `<app名>.fly.dev` の CNAME を作る(`
 
 ## ローカル開発
 
+ローカルの Supabase(Docker)に、サンプル写真 150 枚を入れて画面を確認できる。
+
 ```sh
-cp .env.example .env.local   # SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY / IMAGE_BASE_URL を設定
-pnpm dev
+pnpm install
+supabase start                # ポートは 553xx(API: http://127.0.0.1:55321、Studio: http://127.0.0.1:55323)
+cp .env.example .env.local    # 値はローカル用に書き換える(下記)
+pnpm seed:local               # サンプルの Flickr エクスポートを作って取り込む(何度実行してもよい)
+pnpm dev                      # http://localhost:3000
+```
+
+ローカル用の `.env.local` では、`supabase status` に表示される値を使う。
+
+| 変数 | ローカルでの値 |
+|---|---|
+| `SUPABASE_URL` | `http://127.0.0.1:55321` |
+| `SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_SECRET_KEY` | `PUBLISHABLE_KEY` / `SECRET_KEY` |
+| `IMAGE_BASE_URL` | `http://127.0.0.1:55321/storage/v1/object/public/photos-public` |
+| `S3_ENDPOINT` | `http://127.0.0.1:55321/storage/v1/s3` |
+| `S3_REGION` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | `S3_PROTOCOL_REGION` / `S3_PROTOCOL_ACCESS_KEY_ID` / `S3_PROTOCOL_ACCESS_KEY_SECRET` |
+| `PUBLIC_BUCKET` / `PRIVATE_BUCKET` | `photos-public` / `photos-private`(`supabase start` で自動作成) |
+| `ORIGINAL_STORAGE_CLASS` | 空 |
+
+開発中は写真データのキャッシュが数秒なので、取り込んだ写真はすぐ画面に出る。
+
+```sh
 pnpm typecheck && pnpm lint
+supabase stop                 # 終わったら止める
 ```
