@@ -53,7 +53,7 @@ infra/deploy.sh                       # 変更内容が表示されるので、�
 
 - バケットはスタックを消しても残る(`DeletionPolicy: Retain`)
 - 非公開バケットはバージョニング有効(上書き・削除した古い版は 90 日後に消える)
-- fly.io のアプリを作った後に `FLY_APP_HOSTNAME=<app名>.fly.dev infra/deploy.sh` を実行すると、`photo.zephiransas.com` の CNAME も作られる
+- fly.io のアプリを作った後に `FLY_APP_HOSTNAME=<CNAME のあて先> infra/deploy.sh` を実行すると、`photo.zephiransas.com` の CNAME も作られる(手順は「4. fly.io」)
 
 デプロイ後、書き込み用ユーザーのアクセスキーを発行する(秘密情報をスタックに残さないよう CloudFormation では作らない)。
 
@@ -99,21 +99,27 @@ pnpm import:flickr --export-dir ~/flickr-export --env-file .env.prod            
 
 ### 4. fly.io
 
+アプリ `photo-zephiransas`(zephiransas@gmail.com のアカウント、リージョン nrt)。手元の flyctl は別アカウントでログインしているので、`fly auth login` は使わず、ダッシュボードのアプリの Tokens で発行した deploy トークンを `.env.prod` の `FLY_API_TOKEN` に入れて使う(値に空白を含むので `"` で囲む)。
+
 ```sh
-fly launch --no-deploy        # app 名を決めて fly.toml の app を合わせる
-fly secrets set \
-  SUPABASE_URL=https://xxxx.supabase.co \
-  SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxx \
-  SUPABASE_SECRET_KEY=sb_secret_xxx \
-  ADMIN_EMAILS=<管理者のメールアドレス> \
-  S3_REGION=ap-northeast-1 S3_ACCESS_KEY_ID=xxx S3_SECRET_ACCESS_KEY=xxx \
-  PUBLIC_BUCKET=photo-zephiransas-public PRIVATE_BUCKET=photo-zephiransas-private \
-  ORIGINAL_STORAGE_CLASS=GLACIER_IR
-fly deploy
-fly certs add photo.zephiransas.com
+# .env.prod のトークンを環境変数に渡して fly を実行する(画面には出さない)
+export FLY_API_TOKEN="$(sed -n 's/^FLY_API_TOKEN="\(.*\)"$/\1/p' .env.prod)"
+
+# secrets を .env.prod から登録する(IMAGE_BASE_URL は fly.toml の [env])
+grep -E '^(SUPABASE_URL|SUPABASE_PUBLISHABLE_KEY|SUPABASE_SECRET_KEY|ADMIN_EMAILS|S3_REGION|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|PUBLIC_BUCKET|PRIVATE_BUCKET|ORIGINAL_STORAGE_CLASS)=' .env.prod \
+  | fly secrets import --stage
+
+fly deploy --remote-only --ha=false   # マシン 1 台
 ```
 
-`FLY_APP_HOSTNAME=<app名>.fly.dev infra/deploy.sh` で `photo.zephiransas.com` の CNAME を作る(`fly certs show photo.zephiransas.com` で証明書の発行状況を確認できる)。
+初回だけ、独自ドメインの証明書と DNS を設定する。
+
+```sh
+fly certs add photo.zephiransas.com
+fly certs setup photo.zephiransas.com          # CNAME のあて先(xxxx.photo-zephiransas.fly.dev)を確認
+FLY_APP_HOSTNAME=<CNAME のあて先> infra/deploy.sh
+fly certs check photo.zephiransas.com           # Issued になれば完了
+```
 
 ## 運用メモ
 
