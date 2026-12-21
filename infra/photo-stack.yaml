@@ -37,9 +37,25 @@ Parameters:
     Description: >-
       fly.io のアプリのホスト名(例: photo-zephiransas.fly.dev)。
       指定すると SiteDomainName の CNAME を作る。fly のアプリを作る前は空のままでよい
+  GitHubRepository:
+    Type: String
+    Default: zephiransas/photo_stock
+    Description: DB のバックアップを実行する GitHub リポジトリ(owner/name)。main ブランチからだけ実行できる
+  GitHubOidcProviderArn:
+    Type: String
+    Default: ""
+    Description: >-
+      GitHub Actions の OIDC プロバイダーの ARN。アカウントにすでにあるときに指定する
+      (プロバイダーはアカウントに 1 つしか作れない)。空ならこのスタックで作る
+  BackupRetentionDays:
+    Type: Number
+    Default: 365
+    MinValue: 1
+    Description: DB のバックアップを残す日数
 
 Conditions:
   HasFlyApp: !Not [!Equals [!Ref FlyAppHostname, ""]]
+  CreateGitHubOidcProvider: !Equals [!Ref GitHubOidcProviderArn, ""]
 
 Resources:
   # ---------------------------------------------------------------------------
@@ -102,6 +118,11 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 90 # Glacier Instant Retrieval の最低保存期間に合わせる
+          # DB のバックアップ(GitHub Actions が週 1 回置く)
+          - Id: expire-db-backups
+            Status: Enabled
+            Prefix: backups/db/
+            ExpirationInDays: !Ref BackupRetentionDays
           - Id: abort-incomplete-multipart-upload
             Status: Enabled
             AbortIncompleteMultipartUpload:
@@ -259,6 +280,55 @@ Resources:
         - Key: Project
           Value: photo-zephiransas
 
+  # ---------------------------------------------------------------------------
+  # IAM: DB のバックアップ(GitHub Actions)
+  # アクセスキーは作らず、GitHub の OIDC で main ブランチのワークフローにだけ一時的な権限を渡す
+  # ---------------------------------------------------------------------------
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateGitHubOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+      Tags:
+        - Key: Project
+          Value: photo-zephiransas
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-db-backup"
+      Description: GitHub Actions puts weekly DB backups to S3
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateGitHubOidcProvider
+                - !Ref GitHubOidcProvider
+                - !Ref GitHubOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepository}:ref:refs/heads/main"
+      Policies:
+        # 置くだけで、読み出しや削除はできない(バージョニングで上書き前の版も残る)
+        - PolicyName: put-db-backups
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PutDbBackups
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${PrivateBucket.Arn}/backups/db/*"
+      Tags:
+        - Key: Project
+          Value: photo-zephiransas
+
 Outputs:
   PublicBucketName:
     Description: 環境変数 PUBLIC_BUCKET
@@ -278,3 +348,6 @@ Outputs:
   WriterUserName:
     Description: アクセスキーを発行する IAM ユーザー
     Value: !Ref WriterUser
+  BackupRoleArn:
+    Description: GitHub の Secrets AWS_BACKUP_ROLE_ARN に入れる
+    Value: !GetAtt BackupRole.Arn

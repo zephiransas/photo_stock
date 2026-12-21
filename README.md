@@ -33,6 +33,7 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
 - `src/proxy.ts` … 管理画面のログイン確認
 - `supabase/migrations/` … テーブル・RLS・関数
 - `infra/` … AWS の CloudFormation テンプレートとデプロイスクリプト
+- `.github/workflows/db-backup.yml` … DB の週 1 回のバックアップ
 - `scripts/import-flickr.ts` … Flickr エクスポートの取り込み
 
 ## セットアップ
@@ -119,6 +120,28 @@ fly certs add photo.zephiransas.com
 fly certs setup photo.zephiransas.com          # CNAME のあて先(xxxx.photo-zephiransas.fly.dev)を確認
 FLY_APP_HOSTNAME=<CNAME のあて先> infra/deploy.sh
 fly certs check photo.zephiransas.com           # Issued になれば完了
+```
+
+### 5. DB のバックアップ(GitHub Actions)
+
+`.github/workflows/db-backup.yml` が毎週月曜 3:17(日本時間)に本番 DB の public スキーマ(写真・アルバムのメタデータ)を `pg_dump` し、非公開バケットの `backups/db/` に置く。1 年たつと消える。写真本体は S3 にあるので対象外。
+
+- AWS へは GitHub の OIDC で入る(アクセスキーなし)。ロール `photo-zephiransas-db-backup` は main ブランチのワークフローからだけ使え、`backups/db/` に置くことしかできない
+- リポジトリの Secrets に次の 2 つを登録する
+  - `SUPABASE_DB_URL` … Session pooler の接続文字列 `postgresql://postgres.<プロジェクトID>:<DB パスワード>@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres?sslmode=require`(パスワードは URL エンコードする。直接接続のホストは IPv6 のみで GitHub Actions からつながらない)
+  - `AWS_BACKUP_ROLE_ARN` … スタックの出力 `BackupRoleArn`
+- Actions のタブから「DB backup」→「Run workflow」で手動でも実行できる。失敗すると GitHub からメールが届く
+- 公開リポジトリでは、60 日間コミットなどの動きがないと定期実行が止まる(事前にメールが届くので、Actions のタブから有効に戻す)
+
+戻すとき(手元の `pg_restore` は 18 以上を使う):
+
+```sh
+aws s3 ls s3://photo-zephiransas-private/backups/db/ --profile zephiransas
+aws s3 cp s3://photo-zephiransas-private/backups/db/<ファイル名> . --profile zephiransas
+
+# 新しい Supabase プロジェクトに戻す: マイグレーションでテーブルを作ってからデータだけ入れる
+supabase link --project-ref <プロジェクトID> && supabase db push
+pg_restore --data-only --no-owner -d '<SUPABASE_DB_URL と同じ形式の接続文字列>' <ファイル名>
 ```
 
 ## 運用メモ

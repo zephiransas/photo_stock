@@ -1,0 +1,59 @@
+# 本番 DB(Supabase)の public スキーマを週 1 回ダンプして S3 の非公開バケットに置く。
+# 写真・アルバムのメタデータは DB にしかないので、その控え。写真本体は S3 にある。
+#
+# 必要な Secrets(Settings → Secrets and variables → Actions):
+#   SUPABASE_DB_URL      Session pooler の接続文字列(postgresql://postgres.<ref>:<password>@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres)
+#   AWS_BACKUP_ROLE_ARN  infra/photo-stack.yaml の出力 BackupRoleArn
+#
+# 戻し方は README の「DB のバックアップ」を参照。
+name: DB backup
+
+on:
+  schedule:
+    - cron: "17 18 * * 0" # 毎週月曜 3:17(日本時間)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # AWS の OIDC 認証に使う
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+env:
+  BUCKET: photo-zephiransas-private
+  # pg_dump はサーバーより新しい版なら使える。Supabase の Postgres を上げたらここも合わせる
+  PG_IMAGE: postgres:18-alpine
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Dump
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          file="photo-zephiransas-$(date -u +%Y%m%dT%H%M%SZ).dump"
+          docker run --rm -e SUPABASE_DB_URL -v "$PWD:/work" -w /work "$PG_IMAGE" \
+            sh -c 'pg_dump "$SUPABASE_DB_URL" --format=custom --schema=public --file="$1"' _ "$file"
+
+          # 壊れていないか、中身(写真とアルバムのデータ)が入っているかを確かめる
+          docker run --rm -v "$PWD:/work" -w /work "$PG_IMAGE" pg_restore --list "$file" > toc.txt
+          for table in photos albums album_photos; do
+            grep -q "TABLE DATA public ${table} " toc.txt || { echo "::error::${table} のデータがダンプにありません"; exit 1; }
+          done
+
+          echo "FILE=$file" >> "$GITHUB_ENV"
+          echo "### DB backup" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`s3://${BUCKET}/backups/db/${file}\` ($(du -h "$file" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
+          aws-region: ap-northeast-1
+
+      - name: Upload
+        run: aws s3 cp "$FILE" "s3://${BUCKET}/backups/db/${FILE}" --no-progress
