@@ -7,7 +7,7 @@ primary_region = "nrt"
 [env]
   # 画像の配信元(CDN)。末尾の / は不要
   IMAGE_BASE_URL = "https://img.photo.zephiransas.com"
-  # SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY は `fly secrets set` で設定する
+  # SUPABASE_URL などの値は `fly secrets set` で設定する(README 参照)
 
 [http_service]
   internal_port = 3000
@@ -24,4 +24,5 @@ primary_region = "nrt"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "256mb" # 実測 約 80MB。足りなければ 512mb に
+  # 閲覧だけなら 80MB 程度だが、アップロード時の画像処理(24MP の JPEG)で 250MB 近くまで使う
+  memory = "512mb"

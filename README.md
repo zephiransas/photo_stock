@@ -1,6 +1,7 @@
 # photo.zephiransas.com
 
 Flickr から移行した写真サイト。フォトストリーム(投稿の新しい順)とアルバムを表示する。
+`/admin` の管理画面から写真をアップロードできる(ドラッグ&ドロップで複数枚)。
 
 ## 構成
 
@@ -9,6 +10,8 @@ Flickr から移行した写真サイト。フォトストリーム(投稿の新
    └─── 画像 ──▶ CloudFront (img.photo.zephiransas.com) ─▶ S3 公開バケット(縮小版 WebP)
 
 S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは見えない)
+
+管理者 ─ 写真 ─▶ fly.io /api/admin/photos ─ 縮小版を作る(sharp)─▶ S3、Supabase に登録
 ```
 
 | 役割 | サービス | 備考 |
@@ -23,7 +26,11 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
 ## ディレクトリ
 
 - `src/app/` … 画面(`/` フォトストリーム、`/albums`、`/albums/[id]`、`/photos/[id]`)と無限スクロール用 API
-- `src/lib/photos.ts` … DB アクセス(すべて `'use cache'` でキャッシュ)
+- `src/app/admin/` … 管理画面(`/admin/login`、`/admin/upload`)
+- `src/app/api/admin/photos/` … アップロード API
+- `src/lib/photos.ts` … 閲覧用の DB アクセス(すべて `'use cache'` でキャッシュ)
+- `src/lib/image-processing.ts` / `src/lib/storage.ts` … 縮小版の生成と S3 への保存(移行スクリプトと共通)
+- `src/proxy.ts` … 管理画面のログイン確認
 - `supabase/migrations/` … テーブル・RLS・関数
 - `scripts/import-flickr.ts` … Flickr エクスポートの取り込み
 
@@ -40,7 +47,7 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
    - 代替ドメイン: `img.photo.zephiransas.com`、証明書は手順 2 のもの
    - キャッシュポリシー: CachingOptimized
 4. Route53 に `img.photo.zephiransas.com` → CloudFront の エイリアス(A / AAAA)レコードを作る
-5. 移行スクリプト用の IAM ユーザーを作り、両バケットへの `s3:PutObject` だけ許可してアクセスキーを発行
+5. 書き込み用の IAM ユーザーを作り、両バケットへの `s3:PutObject` だけ許可してアクセスキーを発行(移行スクリプトと fly.io のアップロード処理で使う)
 
 ### 2. Supabase
 
@@ -48,6 +55,14 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
 supabase link --project-ref <プロジェクトID>
 supabase db push
 ```
+
+管理画面のユーザーを作る。ダッシュボードの Authentication → Users → Add user で作るか、`.env.local` を本番の値にして次を実行する。
+
+```sh
+pnpm admin:create --email <メールアドレス> --password '<パスワード>'
+```
+
+あわせてダッシュボードの Authentication → Sign In / Providers で「Allow new users to sign up」をオフにする(管理者以外が登録できないように)。
 
 ### 3. Flickr からの移行(手元の Mac で実行)
 
@@ -72,7 +87,14 @@ pnpm import:flickr --export-dir ~/flickr-export              # 残りすべて
 
 ```sh
 fly launch --no-deploy        # app 名を決めて fly.toml の app を合わせる
-fly secrets set SUPABASE_URL=https://xxxx.supabase.co SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxx
+fly secrets set \
+  SUPABASE_URL=https://xxxx.supabase.co \
+  SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxx \
+  SUPABASE_SECRET_KEY=sb_secret_xxx \
+  ADMIN_EMAILS=<管理者のメールアドレス> \
+  S3_REGION=ap-northeast-1 S3_ACCESS_KEY_ID=xxx S3_SECRET_ACCESS_KEY=xxx \
+  PUBLIC_BUCKET=photo-zephiransas-public PRIVATE_BUCKET=photo-zephiransas-private \
+  ORIGINAL_STORAGE_CLASS=GLACIER_IR
 fly deploy
 fly certs add photo.zephiransas.com
 ```
@@ -81,7 +103,9 @@ Route53 に `photo.zephiransas.com` → `<app名>.fly.dev` の CNAME を作る(`
 
 ## 運用メモ
 
-- DB の結果は 1 時間キャッシュするので、写真を追加しても反映まで最大 1 時間かかる。すぐ反映したいときは `fly machine restart`
+- 管理画面からアップロードした写真はすぐ反映される。移行スクリプトで追加した写真は、キャッシュ(1 時間)が切れるまで反映されないので、すぐ反映したいときは `fly machine restart`
+- アップロードは 1 枚ずつ順番に処理する(fly.io のメモリ 512MB に収めるため)。24MP の JPEG で 1 枚 1 秒程度
+- HEIC(iPhone の標準形式)は未対応。JPEG で書き出してからアップロードする
 - 非公開の写真を公開に変える場合、縮小版を非公開バケット(`variants/{id}/`)から公開バケット(`{id}/`)へコピーしてから `is_public` を true にする(管理画面は未実装)
 - Supabase の無料プランは 1 週間アクセスがないと一時停止される。サイトへのアクセスがあれば 1 時間ごとに DB を読むので通常は問題ない
 
@@ -108,8 +132,11 @@ pnpm dev                      # http://localhost:3000
 | `S3_REGION` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | `S3_PROTOCOL_REGION` / `S3_PROTOCOL_ACCESS_KEY_ID` / `S3_PROTOCOL_ACCESS_KEY_SECRET` |
 | `PUBLIC_BUCKET` / `PRIVATE_BUCKET` | `photos-public` / `photos-private`(`supabase start` で自動作成) |
 | `ORIGINAL_STORAGE_CLASS` | 空 |
+| `ADMIN_EMAILS` | `admin@example.com` |
 
 開発中は写真データのキャッシュが数秒なので、取り込んだ写真はすぐ画面に出る。
+
+管理画面は http://localhost:3000/admin(ローカルのユーザーは `admin@example.com` / `admin-password`。`pnpm seed:local` が作る。`.env.local` の `ADMIN_EMAILS` にも同じアドレスを入れておく)。
 
 ```sh
 pnpm typecheck && pnpm lint

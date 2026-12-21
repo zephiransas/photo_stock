@@ -19,11 +19,9 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { PutObjectCommand, S3Client, type StorageClass } from "@aws-sdk/client-s3";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import exifr from "exifr";
-import sharp from "sharp";
-import { VARIANT_SIZES, originalKey, variantKey } from "../src/lib/images";
+import { processImage } from "../src/lib/image-processing";
+import { createStorageFromEnv, type PhotoStorage } from "../src/lib/storage";
 
 // ---------------------------------------------------------------------------
 // 引数・環境変数
@@ -174,64 +172,9 @@ async function loadExport() {
 // ---------------------------------------------------------------------------
 // 画像処理とアップロード
 // ---------------------------------------------------------------------------
-const EXIF_FIELDS = ["Make", "Model", "LensModel", "FNumber", "ExposureTime", "ISO", "FocalLength", "DateTimeOriginal"];
-
-type ExifRaw = {
-  Make?: string;
-  Model?: string;
-  LensModel?: string;
-  FNumber?: number;
-  ExposureTime?: number;
-  ISO?: number;
-  FocalLength?: number;
-  DateTimeOriginal?: Date;
-};
-
-async function readExif(buffer: Buffer) {
-  try {
-    const raw = ((await exifr.parse(buffer, { pick: EXIF_FIELDS })) ?? {}) as ExifRaw;
-    const exif = Object.fromEntries(
-      Object.entries({
-        make: raw.Make?.trim(),
-        model: raw.Model?.trim(),
-        lens: raw.LensModel?.trim(),
-        fNumber: raw.FNumber,
-        exposureTime: raw.ExposureTime,
-        iso: raw.ISO,
-        focalLength: raw.FocalLength,
-      }).filter(([, v]) => v !== undefined && v !== ""),
-    );
-    // exifr はタイムゾーンなしの日時をローカル時刻の Date にするので、ローカル時刻として書き戻す
-    const d = raw.DateTimeOriginal;
-    const takenAt =
-      d instanceof Date && !Number.isNaN(d.getTime())
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${d.toTimeString().slice(0, 8)}`
-        : null;
-    return { exif, takenAt };
-  } catch {
-    return { exif: {}, takenAt: null };
-  }
-}
-
-const CONTENT_TYPES: Record<string, string> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  gif: "image/gif",
-  webp: "image/webp",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  avif: "image/avif",
-  heic: "image/heic",
-  heif: "image/heif",
-};
-
 type Context = {
-  s3: S3Client;
+  storage: PhotoStorage;
   db: SupabaseClient;
-  publicBucket: string;
-  privateBucket: string;
-  originalStorageClass?: StorageClass;
 };
 
 async function importPhoto(ctx: Context, meta: FlickrPhoto, file: string) {
@@ -240,48 +183,8 @@ async function importPhoto(ctx: Context, meta: FlickrPhoto, file: string) {
   const buffer = await readFile(file);
   const ext = path.extname(file).slice(1).toLowerCase();
 
-  const image = sharp(buffer, { autoOrient: true, failOn: "none" });
-  const info = await image.metadata();
-  const width = info.autoOrient?.width ?? info.width;
-  const height = info.autoOrient?.height ?? info.height;
-  if (!width || !height) throw new Error("画像サイズを読み取れません");
-
-  const variants = await Promise.all(
-    VARIANT_SIZES.map(async (size) => ({
-      size,
-      body: await image
-        .clone()
-        .resize({ width: size, height: size, fit: "inside", withoutEnlargement: true })
-        .webp({ quality: 82 })
-        .toBuffer(),
-    })),
-  );
-
-  const { exif, takenAt: exifTakenAt } = await readExif(buffer);
-
-  await Promise.all([
-    ctx.s3.send(
-      new PutObjectCommand({
-        Bucket: ctx.privateBucket,
-        Key: originalKey(id, ext),
-        Body: buffer,
-        ContentType: CONTENT_TYPES[ext] ?? "application/octet-stream",
-        StorageClass: ctx.originalStorageClass,
-      }),
-    ),
-    ...variants.map(({ size, body }) =>
-      ctx.s3.send(
-        new PutObjectCommand({
-          // 非公開写真の縮小版は公開バケットに置かない
-          Bucket: isPublic ? ctx.publicBucket : ctx.privateBucket,
-          Key: isPublic ? variantKey(id, size) : `variants/${variantKey(id, size)}`,
-          Body: body,
-          ContentType: "image/webp",
-          CacheControl: "public, max-age=31536000, immutable",
-        }),
-      ),
-    ),
-  ]);
+  const { width, height, variants, exif, takenAt: exifTakenAt } = await processImage(buffer);
+  await ctx.storage.putPhoto(id, isPublic, { body: buffer, ext }, variants);
 
   const postedAt = parseUtcDate(meta.date_imported);
   if (!postedAt) throw new Error(`投稿日時を読み取れません: ${meta.date_imported}`);
@@ -400,18 +303,10 @@ ID 不明のファイル: ${unmatched.length} 件
   if (dryRun) return;
 
   const ctx: Context = {
-    s3: new S3Client({
-      region: env("S3_REGION"),
-      endpoint: process.env.S3_ENDPOINT || undefined, // Cloudflare R2 などを使う場合だけ指定
-      forcePathStyle: Boolean(process.env.S3_ENDPOINT),
-      credentials: { accessKeyId: env("S3_ACCESS_KEY_ID"), secretAccessKey: env("S3_SECRET_ACCESS_KEY") },
-    }),
+    storage: createStorageFromEnv(),
     db: createClient(env("SUPABASE_URL"), env("SUPABASE_SECRET_KEY"), {
       auth: { persistSession: false, autoRefreshToken: false },
     }),
-    publicBucket: env("PUBLIC_BUCKET"),
-    privateBucket: env("PRIVATE_BUCKET"),
-    originalStorageClass: (process.env.ORIGINAL_STORAGE_CLASS || undefined) as StorageClass | undefined,
   };
 
   const done = await existingFlickrIds(ctx.db);

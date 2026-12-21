@@ -2,6 +2,7 @@ import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { supabase } from "./supabase";
 import { srcSet, variantUrl } from "./images";
+import type { ExifSummary } from "./image-processing";
 
 // DB へのアクセスはすべてここを通す。'use cache' で結果をサーバーのメモリにキャッシュする(期間は next.config.ts の "photos"。本番 1 時間)ので、
 // アクセスが多くても Supabase へのクエリはほとんど発生しない。
@@ -23,15 +24,7 @@ export type Page = {
   nextCursor: string | null;
 };
 
-export type ExifSummary = {
-  make?: string;
-  model?: string;
-  lens?: string;
-  fNumber?: number;
-  exposureTime?: number;
-  iso?: number;
-  focalLength?: number;
-};
+export type { ExifSummary };
 
 export type PhotoDetail = PhotoCard & {
   description: string;
