@@ -37,10 +37,14 @@ Parameters:
     Description: >-
       fly.io のアプリのホスト名(例: photo-zephiransas.fly.dev)。
       指定すると SiteDomainName の CNAME を作る。fly のアプリを作る前は空のままでよい
-  GitHubRepository:
+  GitHubSubjectPrefix:
     Type: String
-    Default: zephiransas/photo_stock
-    Description: DB のバックアップを実行する GitHub リポジトリ(owner/name)。main ブランチからだけ実行できる
+    Default: repo:zephiransas@909101/photo_stock@1505257501
+    AllowedPattern: "repo:.+"
+    Description: >-
+      DB のバックアップを実行する GitHub リポジトリの OIDC トークンの sub の先頭部分。main ブランチからだけ実行できる。
+      リポジトリ名の変更に左右されない形式(オーナーとリポジトリの数値 ID 入り)で、
+      gh api repos/<owner>/<repo>/actions/oidc/customization/sub の sub_claim_prefix で確認できる
   GitHubOidcProviderArn:
     Type: String
     Default: ""
@@ -314,7 +318,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepository}:ref:refs/heads/main"
+                token.actions.githubusercontent.com:sub: !Sub "${GitHubSubjectPrefix}:ref:refs/heads/main"
       Policies:
         # 置くだけで、読み出しや削除はできない(バージョニングで上書き前の版も残る)
         - PolicyName: put-db-backups
