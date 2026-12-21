@@ -7,3 +7,4 @@ supabase/.temp
 import-failures-*.json
 *.md
 .sample-export
+infra

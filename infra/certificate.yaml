@@ -1,0 +1,31 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  photo.zephiransas.com - CloudFront 用の証明書。
+  CloudFront で使う証明書は us-east-1 で発行する必要があるため、このスタックだけ us-east-1 にデプロイする。
+
+Parameters:
+  ImageDomainName:
+    Type: String
+    Default: img.photo.zephiransas.com
+    Description: 画像配信に使うドメイン
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: zephiransas.com の Route53 ホストゾーン ID(DNS 検証レコードを自動で作る)
+
+Resources:
+  ImageCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref ImageDomainName
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref ImageDomainName
+          HostedZoneId: !Ref HostedZoneId
+      Tags:
+        - Key: Project
+          Value: photo-zephiransas
+
+Outputs:
+  CertificateArn:
+    Description: CloudFront に設定する証明書の ARN
+    Value: !Ref ImageCertificate

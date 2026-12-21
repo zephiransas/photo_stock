@@ -32,22 +32,36 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
 - `src/lib/image-processing.ts` / `src/lib/storage.ts` … 縮小版の生成と S3 への保存(移行スクリプトと共通)
 - `src/proxy.ts` … 管理画面のログイン確認
 - `supabase/migrations/` … テーブル・RLS・関数
+- `infra/` … AWS の CloudFormation テンプレートとデプロイスクリプト
 - `scripts/import-flickr.ts` … Flickr エクスポートの取り込み
 
 ## セットアップ
 
 ### 1. AWS(画像の置き場所)
 
-1. S3 バケットを 2 つ作る(リージョン ap-northeast-1、どちらも「パブリックアクセスをすべてブロック」のまま)
-   - `photo-zephiransas-public` … 縮小版(CloudFront 経由でのみ公開)
-   - `photo-zephiransas-private` … 元画像・非公開写真
-2. ACM で `img.photo.zephiransas.com` の証明書を **us-east-1** に発行(DNS 検証。Route53 ならボタン 1 つでレコードを作れる)
-3. CloudFront ディストリビューションを作る
-   - オリジン: `photo-zephiransas-public`、Origin Access Control (OAC) を使う(表示されるバケットポリシーを公開バケットに設定)
-   - 代替ドメイン: `img.photo.zephiransas.com`、証明書は手順 2 のもの
-   - キャッシュポリシー: CachingOptimized
-4. Route53 に `img.photo.zephiransas.com` → CloudFront の エイリアス(A / AAAA)レコードを作る
-5. 書き込み用の IAM ユーザーを作り、両バケットへの `s3:PutObject` だけ許可してアクセスキーを発行(移行スクリプトと fly.io のアップロード処理で使う)
+`infra/` の CloudFormation で管理する。CloudFront の証明書は us-east-1 にしか置けないため、スタックを 2 つに分けている。
+
+| スタック | リージョン | 中身 |
+|---|---|---|
+| `photo-zephiransas-certificate` | us-east-1 | `img.photo.zephiransas.com` の証明書(Route53 で DNS 検証) |
+| `photo-zephiransas` | ap-northeast-1 | S3 バケット 2 つ、CloudFront(OAC)、Route53 レコード、書き込み用 IAM ユーザー |
+
+```sh
+aws sso login --profile zephiransas   # SSO の場合
+infra/deploy.sh                       # 変更内容が表示されるので、確認して y で反映
+```
+
+- バケットはスタックを消しても残る(`DeletionPolicy: Retain`)
+- 非公開バケットはバージョニング有効(上書き・削除した古い版は 90 日後に消える)
+- fly.io のアプリを作った後に `FLY_APP_HOSTNAME=<app名>.fly.dev infra/deploy.sh` を実行すると、`photo.zephiransas.com` の CNAME も作られる
+
+デプロイ後、書き込み用ユーザーのアクセスキーを発行する(秘密情報をスタックに残さないよう CloudFormation では作らない)。
+
+```sh
+aws iam create-access-key --user-name photo-zephiransas-writer --profile zephiransas
+```
+
+表示された `AccessKeyId` / `SecretAccessKey` を `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` として、`.env.local`(移行用)と fly.io の secrets に設定する。
 
 ### 2. Supabase
 
@@ -99,7 +113,7 @@ fly deploy
 fly certs add photo.zephiransas.com
 ```
 
-Route53 に `photo.zephiransas.com` → `<app名>.fly.dev` の CNAME を作る(`fly certs show photo.zephiransas.com` の案内どおり)。
+`FLY_APP_HOSTNAME=<app名>.fly.dev infra/deploy.sh` で `photo.zephiransas.com` の CNAME を作る(`fly certs show photo.zephiransas.com` で証明書の発行状況を確認できる)。
 
 ## 運用メモ
 

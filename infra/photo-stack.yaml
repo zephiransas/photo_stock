@@ -1,0 +1,280 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  photo.zephiransas.com - 画像の保存と配信(S3 + CloudFront)、DNS、書き込み用 IAM ユーザー。
+  ap-northeast-1 にデプロイする。証明書は certificate.yaml(us-east-1)で作ったものを渡す。
+
+Parameters:
+  ImageDomainName:
+    Type: String
+    Default: img.photo.zephiransas.com
+    Description: 画像配信に使うドメイン(証明書と同じもの)
+  CertificateArn:
+    Type: String
+    AllowedPattern: "arn:aws:acm:us-east-1:\\d{12}:certificate/.+"
+    Description: certificate.yaml の出力 CertificateArn
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: zephiransas.com の Route53 ホストゾーン ID
+  PublicBucketName:
+    Type: String
+    Default: photo-zephiransas-public
+    Description: 縮小版(公開写真)を置くバケット。名前は全世界で一意
+  PrivateBucketName:
+    Type: String
+    Default: photo-zephiransas-private
+    Description: 元画像と非公開写真の縮小版を置くバケット。名前は全世界で一意
+  WriterUserName:
+    Type: String
+    Default: photo-zephiransas-writer
+    Description: 移行スクリプトと fly.io のアップロード処理が使う IAM ユーザー
+  SiteDomainName:
+    Type: String
+    Default: photo.zephiransas.com
+    Description: サイトのドメイン(fly.io)
+  FlyAppHostname:
+    Type: String
+    Default: ""
+    Description: >-
+      fly.io のアプリのホスト名(例: photo-zephiransas.fly.dev)。
+      指定すると SiteDomainName の CNAME を作る。fly のアプリを作る前は空のままでよい
+
+Conditions:
+  HasFlyApp: !Not [!Equals [!Ref FlyAppHostname, ""]]
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # S3
+  # ---------------------------------------------------------------------------
+  # 公開写真の縮小版。直接は公開せず、CloudFront(OAC)経由でのみ読める
+  PublicBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref PublicBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-incomplete-multipart-upload
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - Key: Project
+          Value: photo-zephiransas
+
+  # 元画像(Glacier Instant Retrieval で保存)と非公開写真の縮小版。どこからも公開しない。
+  # 誤って上書き・削除したときに戻せるよう、バージョニングを有効にして古い版は 90 日で消す
+  PrivateBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref PrivateBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-noncurrent-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 90 # Glacier Instant Retrieval の最低保存期間に合わせる
+          - Id: abort-incomplete-multipart-upload
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - Key: Project
+          Value: photo-zephiransas
+
+  PublicBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PublicBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${PublicBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${ImageDistribution}"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt PublicBucket.Arn
+              - !Sub "${PublicBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  PrivateBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PrivateBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt PrivateBucket.Arn
+              - !Sub "${PrivateBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ---------------------------------------------------------------------------
+  # CloudFront
+  # ---------------------------------------------------------------------------
+  ImageOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-public-bucket"
+        Description: CloudFront から公開バケットを読むための OAC
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  ImageDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: !Sub "${ImageDomainName} (photo images)"
+        Enabled: true
+        Aliases:
+          - !Ref ImageDomainName
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        # 日本を含むアジアのエッジを使う(PriceClass_100 は北米・欧州のみ)
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: public-bucket
+            DomainName: !GetAtt PublicBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt ImageOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: public-bucket
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # マネージドポリシー CachingOptimized(縮小版は immutable なので長くキャッシュしてよい)
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CertificateArn
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+      Tags:
+        - Key: Project
+          Value: photo-zephiransas
+
+  # ---------------------------------------------------------------------------
+  # DNS(Route53)
+  # ---------------------------------------------------------------------------
+  ImageRecordA:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref ImageDomainName
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt ImageDistribution.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2 # CloudFront のホストゾーン ID(全ディストリビューション共通)
+
+  ImageRecordAAAA:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref ImageDomainName
+      Type: AAAA
+      AliasTarget:
+        DNSName: !GetAtt ImageDistribution.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2
+
+  SiteRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasFlyApp
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref SiteDomainName
+      Type: CNAME
+      TTL: "300"
+      ResourceRecords:
+        - !Ref FlyAppHostname
+
+  # ---------------------------------------------------------------------------
+  # IAM: 書き込み用ユーザー(移行スクリプトと fly.io のアップロード処理)
+  # アクセスキーは秘密情報をテンプレートやスタックの出力に残さないよう、CLI で発行する(README 参照)
+  # ---------------------------------------------------------------------------
+  WriterUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Ref WriterUserName
+      Policies:
+        - PolicyName: put-photos
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PutPhotoObjects
+                Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub "${PublicBucket.Arn}/*"
+                  - !Sub "${PrivateBucket.Arn}/*"
+      Tags:
+        - Key: Project
+          Value: photo-zephiransas
+
+Outputs:
+  PublicBucketName:
+    Description: 環境変数 PUBLIC_BUCKET
+    Value: !Ref PublicBucket
+  PrivateBucketName:
+    Description: 環境変数 PRIVATE_BUCKET
+    Value: !Ref PrivateBucket
+  ImageBaseUrl:
+    Description: 環境変数 IMAGE_BASE_URL
+    Value: !Sub "https://${ImageDomainName}"
+  DistributionId:
+    Description: CloudFront ディストリビューション ID(キャッシュ削除などに使う)
+    Value: !Ref ImageDistribution
+  DistributionDomainName:
+    Description: CloudFront のドメイン(DNS 反映前の確認用)
+    Value: !GetAtt ImageDistribution.DomainName
+  WriterUserName:
+    Description: アクセスキーを発行する IAM ユーザー
+    Value: !Ref WriterUser
