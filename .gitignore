@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+!.env.example
+
+# Flickr 移行スクリプトの失敗ログ
+import-failures-*.json

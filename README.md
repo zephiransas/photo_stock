@@ -1,36 +1,94 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# photo.zephiransas.com
 
-## Getting Started
+Flickr から移行した写真サイト。フォトストリーム(投稿の新しい順)とアルバムを表示する。
 
-First, run the development server:
+## 構成
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```
+閲覧者 ─ HTML ─▶ fly.io (Next.js) ─▶ Supabase Postgres(写真・アルバムのメタデータ)
+   └─── 画像 ──▶ CloudFront (img.photo.zephiransas.com) ─▶ S3 公開バケット(縮小版 WebP)
+
+S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは見えない)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| 役割 | サービス | 備考 |
+|---|---|---|
+| Web アプリ | fly.io (Next.js 16, standalone) | アクセスがないとマシン停止。DB の結果はメモリに 1 時間キャッシュ |
+| DB | Supabase | 閲覧は publishable キー + RLS(公開写真のみ読める) |
+| 画像配信 | CloudFront + S3 | DNS が Route53 なので AWS で揃えた。CloudFront は月 1TB まで転送無料 |
+| 元画像 | S3 (Glacier Instant Retrieval) | 保存料金が S3 標準の約 1/5 |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+縮小版は長辺 640 / 1280 / 2048px の WebP で、メタデータ(GPS を含む)は付けない。
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## ディレクトリ
 
-## Learn More
+- `src/app/` … 画面(`/` フォトストリーム、`/albums`、`/albums/[id]`、`/photos/[id]`)と無限スクロール用 API
+- `src/lib/photos.ts` … DB アクセス(すべて `'use cache'` でキャッシュ)
+- `supabase/migrations/` … テーブル・RLS・関数
+- `scripts/import-flickr.ts` … Flickr エクスポートの取り込み
 
-To learn more about Next.js, take a look at the following resources:
+## セットアップ
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 1. AWS(画像の置き場所)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. S3 バケットを 2 つ作る(リージョン ap-northeast-1、どちらも「パブリックアクセスをすべてブロック」のまま)
+   - `photo-zephiransas-public` … 縮小版(CloudFront 経由でのみ公開)
+   - `photo-zephiransas-private` … 元画像・非公開写真
+2. ACM で `img.photo.zephiransas.com` の証明書を **us-east-1** に発行(DNS 検証。Route53 ならボタン 1 つでレコードを作れる)
+3. CloudFront ディストリビューションを作る
+   - オリジン: `photo-zephiransas-public`、Origin Access Control (OAC) を使う(表示されるバケットポリシーを公開バケットに設定)
+   - 代替ドメイン: `img.photo.zephiransas.com`、証明書は手順 2 のもの
+   - キャッシュポリシー: CachingOptimized
+4. Route53 に `img.photo.zephiransas.com` → CloudFront の エイリアス(A / AAAA)レコードを作る
+5. 移行スクリプト用の IAM ユーザーを作り、両バケットへの `s3:PutObject` だけ許可してアクセスキーを発行
 
-## Deploy on Vercel
+### 2. Supabase
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```sh
+supabase link --project-ref <プロジェクトID>
+supabase db push
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### 3. Flickr からの移行(手元の Mac で実行)
+
+1. Flickr の設定 →「Your Flickr Data」でエクスポートを依頼する(準備に数日かかることがある)
+2. 届いた zip(アカウントデータと写真の両方)をすべて 1 つのフォルダに展開する
+3. `.env.example` を `.env.local` にコピーして値を入れる
+4. 実行する
+
+```sh
+pnpm install
+pnpm import:flickr --export-dir ~/flickr-export --dry-run    # ファイルとメタデータの突き合わせ結果だけ表示
+pnpm import:flickr --export-dir ~/flickr-export --limit 20   # まず 20 枚で試して表示を確認
+pnpm import:flickr --export-dir ~/flickr-export              # 残りすべて
+```
+
+- 途中で止まっても、再実行すれば未処理の写真だけ処理する
+- 失敗した写真は `import-failures-*.json` に出力される
+- Flickr の公開設定が `public` 以外(private / friends / family)の写真は非公開として取り込む
+- 動画は対象外
+
+### 4. fly.io
+
+```sh
+fly launch --no-deploy        # app 名を決めて fly.toml の app を合わせる
+fly secrets set SUPABASE_URL=https://xxxx.supabase.co SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxx
+fly deploy
+fly certs add photo.zephiransas.com
+```
+
+Route53 に `photo.zephiransas.com` → `<app名>.fly.dev` の CNAME を作る(`fly certs show photo.zephiransas.com` の案内どおり)。
+
+## 運用メモ
+
+- DB の結果は 1 時間キャッシュするので、写真を追加しても反映まで最大 1 時間かかる。すぐ反映したいときは `fly machine restart`
+- 非公開の写真を公開に変える場合、縮小版を非公開バケット(`variants/{id}/`)から公開バケット(`{id}/`)へコピーしてから `is_public` を true にする(管理画面は未実装)
+- Supabase の無料プランは 1 週間アクセスがないと一時停止される。サイトへのアクセスがあれば 1 時間ごとに DB を読むので通常は問題ない
+
+## ローカル開発
+
+```sh
+cp .env.example .env.local   # SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY / IMAGE_BASE_URL を設定
+pnpm dev
+pnpm typecheck && pnpm lint
+```

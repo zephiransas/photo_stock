@@ -1,0 +1,27 @@
+# fly.io 設定。app 名は `fly launch --no-deploy` 実行時に決めたものに合わせる。
+app = "photo-zephiransas"
+primary_region = "nrt"
+
+[build]
+
+[env]
+  # 画像の配信元(CDN)。末尾の / は不要
+  IMAGE_BASE_URL = "https://img.photo.zephiransas.com"
+  # SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY は `fly secrets set` で設定する
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  # アクセスがないときはマシンを止めて費用を抑える(次のアクセスで 1〜2 秒で起動)
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 100
+    hard_limit = 200
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb" # 実測 約 80MB。足りなければ 512mb に

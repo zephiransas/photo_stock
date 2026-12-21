@@ -1,0 +1,8 @@
+.git
+.next
+node_modules
+.env*
+!.env.example
+supabase/.temp
+import-failures-*.json
+*.md
