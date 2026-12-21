@@ -61,7 +61,7 @@ infra/deploy.sh                       # 変更内容が表示されるので、�
 aws iam create-access-key --user-name photo-zephiransas-writer --profile zephiransas
 ```
 
-表示された `AccessKeyId` / `SecretAccessKey` を `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` として、`.env.local`(移行用)と fly.io の secrets に設定する。
+発行したキーは本番用の環境変数ファイル `.env.prod`(git・Docker には含めない)に `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` として保存し、移行スクリプトと fly.io の secrets で使う。
 
 ### 2. Supabase
 
@@ -70,10 +70,10 @@ supabase link --project-ref <プロジェクトID>
 supabase db push
 ```
 
-管理画面のユーザーを作る。ダッシュボードの Authentication → Users → Add user で作るか、`.env.local` を本番の値にして次を実行する。
+管理画面のユーザーを作る。ダッシュボードの Authentication → Users → Add user で作るか、`.env.prod` に Supabase の値を入れて次を実行する。
 
 ```sh
-pnpm admin:create --email <メールアドレス> --password '<パスワード>'
+pnpm admin:create --env-file .env.prod --email <メールアドレス> --password '<パスワード>'
 ```
 
 あわせてダッシュボードの Authentication → Sign In / Providers で「Allow new users to sign up」をオフにする(管理者以外が登録できないように)。
@@ -82,14 +82,14 @@ pnpm admin:create --email <メールアドレス> --password '<パスワード>'
 
 1. Flickr の設定 →「Your Flickr Data」でエクスポートを依頼する(準備に数日かかることがある)
 2. 届いた zip(アカウントデータと写真の両方)をすべて 1 つのフォルダに展開する
-3. `.env.example` を `.env.local` にコピーして値を入れる
+3. `.env.prod` に本番の値が入っていることを確認する(`.env.local` はローカル開発用なので使わない)
 4. 実行する
 
 ```sh
 pnpm install
-pnpm import:flickr --export-dir ~/flickr-export --dry-run    # ファイルとメタデータの突き合わせ結果だけ表示
-pnpm import:flickr --export-dir ~/flickr-export --limit 20   # まず 20 枚で試して表示を確認
-pnpm import:flickr --export-dir ~/flickr-export              # 残りすべて
+pnpm import:flickr --export-dir ~/flickr-export --env-file .env.prod --dry-run    # 突き合わせ結果だけ表示
+pnpm import:flickr --export-dir ~/flickr-export --env-file .env.prod --limit 20   # まず 20 枚で試して表示を確認
+pnpm import:flickr --export-dir ~/flickr-export --env-file .env.prod              # 残りすべて
 ```
 
 - 途中で止まっても、再実行すれば未処理の写真だけ処理する
