@@ -280,6 +280,31 @@ Resources:
                 Resource:
                   - !Sub "${PublicBucket.Arn}/*"
                   - !Sub "${PrivateBucket.Arn}/*"
+        # 管理画面からの写真の削除。非公開バケットはバージョニングが有効なので、消した版も 90 日間は戻せる
+        - PolicyName: delete-photos
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: DeletePhotoObjects
+                Effect: Allow
+                Action: s3:DeleteObject
+                Resource:
+                  - !Sub "${PublicBucket.Arn}/*"
+                  - !Sub "${PrivateBucket.Arn}/originals/*"
+                  - !Sub "${PrivateBucket.Arn}/variants/*"
+              # 元画像の拡張子は DB に持っていないので、originals/<id>. で探す
+              - Sid: ListOriginals
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt PrivateBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: originals/*
+              # 消した写真の縮小版を CDN のキャッシュからも消す
+              - Sid: InvalidateImageCache
+                Effect: Allow
+                Action: cloudfront:CreateInvalidation
+                Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${ImageDistribution}"
       Tags:
         - Key: Project
           Value: photo-zephiransas
