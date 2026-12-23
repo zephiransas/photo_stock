@@ -1,7 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { supabase } from "./supabase";
-import { srcSet, variantUrl } from "./images";
+import { scaledWidth, srcSet, variantUrl } from "./images";
 import type { ExifSummary } from "./image-processing";
 
 // DB へのアクセスはすべてここを通す。'use cache' で結果をサーバーのメモリにキャッシュする(期間は next.config.ts の "photos"。本番 1 時間)ので、
@@ -33,6 +33,7 @@ export type PhotoDetail = PhotoCard & {
   exif: ExifSummary;
   tags: string[];
   largeSrc: string;
+  ogImage: { url: string; width: number; height: number }; // 共有したときのプレビュー画像(長辺 1280px)
   albums: { id: string; title: string }[];
   newerId: string | null;
   olderId: string | null;
@@ -162,6 +163,11 @@ export async function getPhoto(id: string): Promise<PhotoDetail | null> {
     exif: row.exif ?? {},
     tags: row.tags ?? [],
     largeSrc: variantUrl(imageBaseUrl(), row.id, 2048),
+    ogImage: {
+      url: variantUrl(imageBaseUrl(), row.id, 1280),
+      width: scaledWidth(row.width, row.height, 1280),
+      height: scaledWidth(row.height, row.width, 1280),
+    },
     albums: (albumsRes.data ?? []).map((r) => r.albums),
     newerId: neighbors?.newer_id ?? null,
     olderId: neighbors?.older_id ?? null,

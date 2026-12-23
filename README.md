@@ -2,6 +2,7 @@
 
 Flickr から移行した写真サイト。フォトストリーム(投稿の新しい順)とアルバムを表示する。
 `/admin` の管理画面から写真をアップロードできる(ドラッグ&ドロップで複数枚)。
+写真の詳細ページから X・LINE・リンクのコピーで共有できる(スマホなどでは端末の共有メニューも使える)。
 管理者でログインしていると、写真の詳細ページに削除ボタンが出る。
 
 ## 構成
@@ -33,6 +34,7 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
 - `src/lib/image-processing.ts` / `src/lib/storage.ts` … 縮小版の生成と S3 への保存(移行スクリプトと共通)
 - `src/app/admin/actions.ts` … ログイン・アルバム作成・写真の削除(Server Action)
 - `src/lib/cdn.ts` … 削除した写真の CloudFront のキャッシュを消す
+- `src/components/ShareButtons.tsx` … 写真の共有ボタン(共有先の URL や OGP は `src/lib/site.ts` のサイトの URL から作る)
 - `src/proxy.ts` … 管理画面のログイン確認、ログイン中のトークン更新(管理画面と写真詳細ページ)
 - `supabase/migrations/` … テーブル・RLS・関数
 - `infra/` … AWS の CloudFormation テンプレートとデプロイスクリプト
