@@ -1,7 +1,13 @@
 // 画像の保存(S3 互換ストレージ)。移行スクリプトとアップロード API で共有する。
 // (スクリプトからも読み込むので "server-only" は付けない)
-import { PutObjectCommand, S3Client, type StorageClass } from "@aws-sdk/client-s3";
-import { originalKey, variantKey, type VariantSize } from "./images";
+import {
+  DeleteObjectsCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+  type StorageClass,
+} from "@aws-sdk/client-s3";
+import { originalKey, VARIANT_SIZES, variantKey, type VariantSize } from "./images";
 
 const CONTENT_TYPES: Record<string, string> = {
   jpg: "image/jpeg",
@@ -72,6 +78,32 @@ export function createStorageFromEnv() {
           ),
         ),
       ]);
+    },
+
+    /**
+     * 写真の元画像と縮小版をすべて消す。
+     * 元画像の拡張子は DB に持っていないので、非公開バケットを originals/<id>. で探して消す。
+     * 非公開バケットはバージョニングが有効なので、消した版も 90 日間は S3 から戻せる。
+     */
+    async deletePhoto(photoId: string, isPublic: boolean) {
+      // originalKey(id, "") は "originals/<id>." になる
+      const listed = await s3.send(new ListObjectsV2Command({ Bucket: privateBucket, Prefix: originalKey(photoId, "") }));
+      const originals = (listed.Contents ?? []).flatMap((o) => (o.Key ? [o.Key] : []));
+      const variants = VARIANT_SIZES.map((size) => variantKey(photoId, size));
+
+      const batches = [
+        { bucket: privateBucket, keys: isPublic ? originals : [...originals, ...variants.map((k) => `variants/${k}`)] },
+        ...(isPublic ? [{ bucket: publicBucket, keys: variants }] : []),
+      ];
+      for (const { bucket, keys } of batches) {
+        if (keys.length === 0) continue;
+        const res = await s3.send(
+          new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }),
+        );
+        if (res.Errors?.length) {
+          throw new Error(`画像の削除に失敗しました: ${res.Errors.map((e) => `${e.Key} ${e.Code}`).join(", ")}`);
+        }
+      }
     },
   };
 }

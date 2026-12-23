@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { KeyboardNav } from "@/components/KeyboardNav";
+import { DeletePhotoButton } from "@/components/admin/DeletePhotoButton";
+import { getAdminIfSignedIn } from "@/lib/admin/auth";
 import { getPhoto, type ExifSummary } from "@/lib/photos";
 
 export async function generateMetadata({ params }: PageProps<"/photos/[id]">): Promise<Metadata> {
@@ -35,6 +37,17 @@ function formatExif(exif: ExifSummary) {
     exif.iso ? `ISO ${exif.iso}` : null,
   ].filter(Boolean);
   return { camera, lens: exif.lens, settings: settings.join("  ") };
+}
+
+// 管理者でログインしているときだけ出す操作。ログイン状態はリクエストごとに読むので、Suspense の中で描画する
+async function AdminActions({ photoId }: { photoId: string }) {
+  const admin = await getAdminIfSignedIn();
+  if (!admin) return null;
+  return (
+    <div className="border-t border-neutral-200 pt-3 dark:border-neutral-800">
+      <DeletePhotoButton photoId={photoId} />
+    </div>
+  );
 }
 
 async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) {
@@ -99,34 +112,39 @@ async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) 
           )}
         </div>
 
-        <dl className="space-y-3 text-sm">
-          {photo.takenAt && (
-            <div>
-              <dt className="text-neutral-500">撮影日時</dt>
-              <dd>{formatTakenAt(photo.takenAt)}</dd>
-            </div>
-          )}
-          {(exif.camera || exif.lens || exif.settings) && (
-            <div>
-              <dt className="text-neutral-500">撮影情報</dt>
-              {exif.camera && <dd>{exif.camera}</dd>}
-              {exif.lens && <dd>{exif.lens}</dd>}
-              {exif.settings && <dd className="whitespace-pre">{exif.settings}</dd>}
-            </div>
-          )}
-          {photo.albums.length > 0 && (
-            <div>
-              <dt className="text-neutral-500">アルバム</dt>
-              {photo.albums.map((album) => (
-                <dd key={album.id}>
-                  <Link href={`/albums/${album.id}`} className="hover:underline">
-                    {album.title}
-                  </Link>
-                </dd>
-              ))}
-            </div>
-          )}
-        </dl>
+        <div className="space-y-6">
+          <dl className="space-y-3 text-sm">
+            {photo.takenAt && (
+              <div>
+                <dt className="text-neutral-500">撮影日時</dt>
+                <dd>{formatTakenAt(photo.takenAt)}</dd>
+              </div>
+            )}
+            {(exif.camera || exif.lens || exif.settings) && (
+              <div>
+                <dt className="text-neutral-500">撮影情報</dt>
+                {exif.camera && <dd>{exif.camera}</dd>}
+                {exif.lens && <dd>{exif.lens}</dd>}
+                {exif.settings && <dd className="whitespace-pre">{exif.settings}</dd>}
+              </div>
+            )}
+            {photo.albums.length > 0 && (
+              <div>
+                <dt className="text-neutral-500">アルバム</dt>
+                {photo.albums.map((album) => (
+                  <dd key={album.id}>
+                    <Link href={`/albums/${album.id}`} className="hover:underline">
+                      {album.title}
+                    </Link>
+                  </dd>
+                ))}
+              </div>
+            )}
+          </dl>
+          <Suspense fallback={null}>
+            <AdminActions photoId={photo.id} />
+          </Suspense>
+        </div>
       </div>
     </article>
   );

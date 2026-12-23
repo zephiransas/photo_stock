@@ -2,6 +2,7 @@
 
 Flickr から移行した写真サイト。フォトストリーム(投稿の新しい順)とアルバムを表示する。
 `/admin` の管理画面から写真をアップロードできる(ドラッグ&ドロップで複数枚)。
+管理者でログインしていると、写真の詳細ページに削除ボタンが出る。
 
 ## 構成
 
@@ -30,7 +31,9 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
 - `src/app/api/admin/photos/` … アップロード API
 - `src/lib/photos.ts` … 閲覧用の DB アクセス(すべて `'use cache'` でキャッシュ)
 - `src/lib/image-processing.ts` / `src/lib/storage.ts` … 縮小版の生成と S3 への保存(移行スクリプトと共通)
-- `src/proxy.ts` … 管理画面のログイン確認
+- `src/app/admin/actions.ts` … ログイン・アルバム作成・写真の削除(Server Action)
+- `src/lib/cdn.ts` … 削除した写真の CloudFront のキャッシュを消す
+- `src/proxy.ts` … 管理画面のログイン確認、ログイン中のトークン更新(管理画面と写真詳細ページ)
 - `supabase/migrations/` … テーブル・RLS・関数
 - `infra/` … AWS の CloudFormation テンプレートとデプロイスクリプト
 - `.github/workflows/db-backup.yml` … DB の週 1 回のバックアップ
@@ -63,6 +66,14 @@ aws iam create-access-key --user-name photo-zephiransas-writer --profile zephira
 ```
 
 発行したキーは本番用の環境変数ファイル `.env.prod`(git・Docker には含めない)に `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` として保存し、移行スクリプトと fly.io の secrets で使う。
+書き込み用ユーザーができるのは、写真の保存・削除と、画像の CloudFront のキャッシュ削除だけ。
+
+スタックの出力 `DistributionId` を `.env.prod` の `CLOUDFRONT_DISTRIBUTION_ID` に入れる(写真を削除したときに CDN のキャッシュを消すため)。
+
+```sh
+aws cloudformation describe-stacks --stack-name photo-zephiransas --region ap-northeast-1 --profile zephiransas \
+  --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue" --output text
+```
 
 ### 2. Supabase
 
@@ -107,7 +118,7 @@ pnpm import:flickr --export-dir ~/flickr-export --env-file .env.prod            
 export FLY_API_TOKEN="$(sed -n 's/^FLY_API_TOKEN="\(.*\)"$/\1/p' .env.prod)"
 
 # secrets を .env.prod から登録する(IMAGE_BASE_URL は fly.toml の [env])
-grep -E '^(SUPABASE_URL|SUPABASE_PUBLISHABLE_KEY|SUPABASE_SECRET_KEY|ADMIN_EMAILS|S3_REGION|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|PUBLIC_BUCKET|PRIVATE_BUCKET|ORIGINAL_STORAGE_CLASS)=' .env.prod \
+grep -E '^(SUPABASE_URL|SUPABASE_PUBLISHABLE_KEY|SUPABASE_SECRET_KEY|ADMIN_EMAILS|S3_REGION|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|PUBLIC_BUCKET|PRIVATE_BUCKET|ORIGINAL_STORAGE_CLASS|CLOUDFRONT_DISTRIBUTION_ID)=' .env.prod \
   | fly secrets import --stage
 
 fly deploy --remote-only --ha=false   # マシン 1 台
@@ -149,6 +160,9 @@ pg_restore --data-only --no-owner -d '<SUPABASE_DB_URL と同じ形式の接続�
 - 管理画面からアップロードした写真はすぐ反映される。移行スクリプトで追加した写真は、キャッシュ(1 時間)が切れるまで反映されないので、すぐ反映したいときは `fly machine restart`
 - アップロードは 1 枚ずつ順番に処理する(fly.io のメモリ 512MB に収めるため)。24MP の JPEG で 1 枚 1 秒程度
 - HEIC(iPhone の標準形式)は未対応。JPEG で書き出してからアップロードする
+- 写真の削除は、写真の詳細ページの「この写真を削除」から(管理者でログインしているときだけ表示)。画像(元画像・縮小版)、CDN のキャッシュ、DB の行の順に消し、アルバムからも外れる。消した後は次の(古い)写真へ移る
+  - 非公開写真は詳細ページに出ないので、画面からは消せない
+  - 間違えて消したときは、元画像だけ 90 日間は S3 から戻せる(非公開バケットのバージョニング)。`aws s3api list-object-versions --bucket photo-zephiransas-private --prefix originals/<写真の ID>.` で版を探し、削除マーカーを消すと戻る。DB の行と縮小版は戻らないので、戻した元画像を管理画面からアップロードし直す
 - 非公開の写真を公開に変える場合、縮小版を非公開バケット(`variants/{id}/`)から公開バケット(`{id}/`)へコピーしてから `is_public` を true にする(管理画面は未実装)
 - Supabase の無料プランは 1 週間アクセスがないと一時停止される。サイトへのアクセスがあれば 1 時間ごとに DB を読むので通常は問題ない
 

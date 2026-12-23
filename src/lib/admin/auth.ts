@@ -4,6 +4,7 @@ import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { isAdminEmail } from "./emails";
+import { hasSessionCookie } from "./session-cookie";
 
 function supabaseEnv() {
   const url = process.env.SUPABASE_URL;
@@ -33,6 +34,13 @@ export async function createSupabaseServerClient() {
 }
 
 export type Admin = { id: string; email: string };
+
+// 公開ページ用: ログイン Cookie がなければ Supabase に問い合わせずに null を返す(閲覧者のたびに認証 API を呼ばない)
+export async function getAdminIfSignedIn(): Promise<Admin | null> {
+  const cookieStore = await cookies();
+  if (!hasSessionCookie(cookieStore.getAll())) return null;
+  return getAdmin();
+}
 
 // ログイン中の管理者。未ログイン・管理者以外は null
 export async function getAdmin(): Promise<Admin | null> {
