@@ -3,18 +3,32 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { KeyboardNav } from "@/components/KeyboardNav";
+import { ShareButtons } from "@/components/ShareButtons";
 import { DeletePhotoButton } from "@/components/admin/DeletePhotoButton";
 import { getAdminIfSignedIn } from "@/lib/admin/auth";
 import { getPhoto, type ExifSummary } from "@/lib/photos";
+import { photoUrl, SITE_NAME } from "@/lib/site";
 
 export async function generateMetadata({ params }: PageProps<"/photos/[id]">): Promise<Metadata> {
   const { id } = await params;
   const photo = await getPhoto(id);
   if (!photo) return {};
+  const title = photo.title || "写真";
+  const description = photo.description || undefined;
+  // X・LINE などで共有したときのプレビュー(OGP / Twitter カード)
   return {
-    title: photo.title || "写真",
-    description: photo.description || undefined,
-    openGraph: { images: [{ url: photo.src }] },
+    title,
+    description,
+    alternates: { canonical: `/photos/${photo.id}` },
+    openGraph: {
+      type: "article",
+      siteName: SITE_NAME,
+      url: `/photos/${photo.id}`,
+      title,
+      description,
+      images: [photo.ogImage],
+    },
+    twitter: { card: "summary_large_image", title, description, images: [photo.ogImage.url] },
   };
 }
 
@@ -141,6 +155,7 @@ async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) 
               </div>
             )}
           </dl>
+          <ShareButtons url={photoUrl(photo.id)} title={photo.title} />
           <Suspense fallback={null}>
             <AdminActions photoId={photo.id} />
           </Suspense>
