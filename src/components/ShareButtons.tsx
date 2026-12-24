@@ -31,7 +31,11 @@ const OUTLINE = `${BUTTON} border border-neutral-300 hover:bg-neutral-100 dark:b
 
 export function ShareButtons({ url, title }: { url: string; title: string }) {
   const text = title ? `${title} | ${SITE_NAME}` : SITE_NAME;
-  const xHref = `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
+  // X の本文にはサイト名を入れない(ドメイン名がリンクになり、写真へのリンクと 2 つ並んでしまうため)。
+  // 題名のない写真は本文なしで、写真へのリンクだけにする
+  const xHref = title
+    ? `https://x.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(url)}`
+    : `https://x.com/intent/tweet?url=${encodeURIComponent(url)}`;
   const lineHref = `https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
 
   const canNativeShare = useCanNativeShare();
