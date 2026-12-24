@@ -31,11 +31,12 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
 - `src/app/admin/` … 管理画面(`/admin/login`、`/admin/upload`)
 - `src/app/api/admin/photos/` … アップロード API
 - `src/lib/photos.ts` … 閲覧用の DB アクセス(すべて `'use cache'` でキャッシュ)
+- `src/lib/admin/photos.ts` / `src/lib/admin/private-images.ts` … 管理者にだけ見せる非公開の写真・アルバム(キャッシュしない。画像は署名付き URL)
 - `src/lib/image-processing.ts` / `src/lib/storage.ts` … 縮小版の生成と S3 への保存(移行スクリプトと共通)
 - `src/app/admin/actions.ts` … ログイン・アルバム作成・写真の削除(Server Action)
 - `src/lib/cdn.ts` … 削除した写真の CloudFront のキャッシュを消す
 - `src/components/ShareButtons.tsx` … 写真の共有ボタン(共有先の URL や OGP は `src/lib/site.ts` のサイトの URL から作る)
-- `src/proxy.ts` … 管理画面のログイン確認、ログイン中のトークン更新(管理画面と写真詳細ページ)
+- `src/proxy.ts` … 管理画面のログイン確認、ログイン中のトークン更新(管理画面・写真詳細ページ・アルバム)
 - `supabase/migrations/` … テーブル・RLS・関数
 - `infra/` … AWS の CloudFormation テンプレートとデプロイスクリプト
 - `.github/workflows/deploy.yml` … main にマージされたら fly.io にデプロイ
@@ -173,14 +174,19 @@ pg_restore --data-only --no-owner -d '<SUPABASE_DB_URL と同じ形式の接続�
 - メモリ割り当てに jemalloc を使っている(Dockerfile の `LD_PRELOAD` と `MALLOC_CONF`)。glibc の標準のままだと、写真を続けてアップロードしたときにメモリが戻らずに増え続け、5〜10 枚ほどでメモリ不足になる
 - HEIC(iPhone の標準形式)は未対応。JPEG で書き出してからアップロードする
 - 写真の削除は、写真の詳細ページの「この写真を削除」から(管理者でログインしているときだけ表示)。画像(元画像・縮小版)、CDN のキャッシュ、DB の行の順に消し、アルバムからも外れる。消した後は次の(古い)写真へ移る
-  - 非公開写真は詳細ページに出ないので、画面からは消せない
+  - 非公開写真も、管理者でログインしていれば詳細ページを開けるので、同じように消せる(消した後は非公開写真も含めた並びで次の写真へ移る)
   - 間違えて消したときは、元画像だけ 90 日間は S3 から戻せる(非公開バケットのバージョニング)。`aws s3api list-object-versions --bucket photo-zephiransas-private --prefix originals/<写真の ID>.` で版を探し、削除マーカーを消すと戻る。DB の行と縮小版は戻らないので、戻した元画像を管理画面からアップロードし直す
+- 非公開の写真・アルバムは、管理者でログインしているときだけ表示される(「非公開」の印が付く)。ログインしていない人には、これまでどおり存在しないページ(見つかりません)になる
+  - 公開写真が 1 枚もないアルバム(Flickr で中の写真がすべて非公開だったもの)も、アルバム一覧に出る。枚数は非公開写真も含めた数
+  - 画像は非公開バケットから、期限付き(2 時間)の署名付き URL で表示する。CDN は通らない
+  - 非公開写真の詳細ページの「新しい写真・古い写真」は、非公開写真も含めた投稿日時の順で進む(まとめて投稿したアルバムなら、ほぼアルバムの順)。共有ボタンは出さない
+  - フォトストリームには、管理者でも非公開写真は出さない
 - 非公開の写真を公開に変える場合、縮小版を非公開バケット(`variants/{id}/`)から公開バケット(`{id}/`)へコピーしてから `is_public` を true にする(管理画面は未実装)
 - Supabase の無料プランは 1 週間アクセスがないと一時停止される。サイトへのアクセスがあれば 1 時間ごとに DB を読むので通常は問題ない
 
 ## ローカル開発
 
-ローカルの Supabase(Docker)に、サンプル写真 150 枚を入れて画面を確認できる。
+ローカルの Supabase(Docker)に、サンプル写真 150 枚を入れて画面を確認できる(15 枚に 1 枚は非公開。非公開の写真だけのアルバム「非公開のアルバム」もある)。
 
 ```sh
 pnpm install

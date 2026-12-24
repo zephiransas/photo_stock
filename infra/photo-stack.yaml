@@ -305,6 +305,15 @@ Resources:
                 Effect: Allow
                 Action: cloudfront:CreateInvalidation
                 Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${ImageDistribution}"
+        # 管理者が非公開写真を見るときの署名付き URL。読めるのは非公開写真の縮小版だけ(元画像は読めない)
+        - PolicyName: read-private-variants
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: GetPrivateVariants
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${PrivateBucket.Arn}/variants/*"
       Tags:
         - Key: Project
           Value: photo-zephiransas

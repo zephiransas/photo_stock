@@ -98,11 +98,13 @@ async function main() {
         { id: "72157700000001001", title: "旅の記録", description: "あちこち出かけたときの写真", cover_photo: `https://www.flickr.com/photos//${ids[10]}`, photos: pick(0, 2, 70) },
         { id: "72157700000001002", title: "季節の風景", description: "", cover_photo: `https://www.flickr.com/photos//${ids[33]}`, photos: pick(3, 5, 24) },
         { id: "72157700000001003", title: "街角", description: "", cover_photo: "", photos: pick(1, 7, 12) },
+        // 非公開の写真(15 枚に 1 枚)だけのアルバム。管理者でログインしているときだけ見える
+        { id: "72157700000001004", title: "非公開のアルバム", description: "非公開の写真だけのアルバム", cover_photo: "", photos: pick(14, 15, 10) },
       ],
     }),
   );
 
-  console.log(`サンプルを作成しました: ${outDir}(写真 ${COUNT} 枚、アルバム 3 件)`);
+  console.log(`サンプルを作成しました: ${outDir}(写真 ${COUNT} 枚、アルバム 4 件)`);
 }
 
 main().catch((e) => {

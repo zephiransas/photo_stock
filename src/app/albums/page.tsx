@@ -2,13 +2,18 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { PrivateBadge } from "@/components/PrivateBadge";
+import { getAdminIfSignedIn } from "@/lib/admin/auth";
+import { getAlbumsForAdmin } from "@/lib/admin/photos";
 import { getAlbums } from "@/lib/photos";
 
 export const metadata: Metadata = { title: "アルバム" };
 
 async function AlbumList() {
   await connection();
-  const albums = await getAlbums();
+  // 管理者には、非公開写真だけのアルバムも出す
+  const admin = await getAdminIfSignedIn();
+  const albums = admin ? await getAlbumsForAdmin() : await getAlbums();
   if (albums.length === 0) {
     return <p className="py-16 text-center text-neutral-500">アルバムがありません</p>;
   }
@@ -32,7 +37,10 @@ async function AlbumList() {
               )}
             </div>
             <h2 className="mt-2 font-medium group-hover:underline">{album.title}</h2>
-            <p className="text-sm text-neutral-500">{album.photoCount} 枚</p>
+            <p className="text-sm text-neutral-500">
+              {album.photoCount} 枚
+              {album.isPrivate && <PrivateBadge className="ml-2" />}
+            </p>
           </Link>
         </li>
       ))}

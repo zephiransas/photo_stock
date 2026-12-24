@@ -4,7 +4,7 @@ import { isAdminEmail } from "@/lib/admin/emails";
 import { hasSessionCookie } from "@/lib/admin/session-cookie";
 
 // 管理画面: ログインのトークンを更新し、未ログインならログイン画面へ送る。
-// 写真詳細ページ: 管理者に削除ボタンを出すので、ログイン中ならトークンだけ更新する
+// 写真詳細ページ・アルバム: 管理者に削除ボタンや非公開の写真・アルバムを出すので、ログイン中ならトークンだけ更新する
 // (ページからは Cookie を書けず、期限切れのトークンを更新できないため)。ログイン Cookie がない閲覧者は何もしない。
 // ここは振り分けだけで、管理者かどうかの最終確認は各ページ・API・Server Action で行う。
 // アップロード API(/api/admin/*)は対象外にする(proxy を通すとリクエスト本文が 10MB で切られるため)。
@@ -44,5 +44,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/photos/:path*"],
+  matcher: ["/admin/:path*", "/photos/:path*", "/albums/:path*", "/api/albums/:path*"],
 };
