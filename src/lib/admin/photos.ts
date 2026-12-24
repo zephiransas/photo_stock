@@ -10,6 +10,8 @@ import {
   isUuid,
   PAGE_SIZE,
   publicVariantUrl,
+  queryAlbumContext,
+  type AlbumContext,
   type AlbumSummary,
   type Page,
   type PhotoCard,
@@ -219,4 +221,9 @@ export async function getPrivatePhotoForAdmin(id: string): Promise<PhotoDetail |
     (albumsRes.data ?? []).map((r) => r.albums),
     neighbors,
   );
+}
+
+// アルバムの中での位置と前後の写真(非公開写真も含めて数える)
+export async function getAlbumContextForAdmin(albumId: string, photoId: string): Promise<AlbumContext | null> {
+  return queryAlbumContext(serviceClient(), albumId, photoId);
 }

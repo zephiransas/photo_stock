@@ -44,7 +44,7 @@ async function Album({ params }: Pick<PageProps<"/albums/[id]">, "params">) {
           </p>
         )}
       </div>
-      <PhotoGrid initial={page} endpoint={`/api/albums/${album.id}/photos`} />
+      <PhotoGrid initial={page} endpoint={`/api/albums/${album.id}/photos`} albumId={album.id} />
     </>
   );
 }
