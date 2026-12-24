@@ -72,8 +72,9 @@ async function main() {
     const title = i % 11 === 0 ? "" : `${TITLES[i % TITLES.length]} ${i}`;
     await writeFile(path.join(outDir, "photos", `sample-${i}_${id}_o.jpg`), jpeg);
 
+    // 投稿は 9 日ごと。撮影は 5 枚ずつ同じ日にする(フォトストリームの撮影日の見出しの下に数枚ずつ並ぶように)
     const imported = new Date(Date.UTC(2015, 0, 1) + i * 9 * 86400000);
-    const taken = new Date(imported.getTime() - 3 * 86400000);
+    const taken = new Date(Date.UTC(2015, 0, 1) + (Math.floor(i / 5) * 45 - 3) * 86400000 + (9 + (i % 5)) * 3600000);
     const fmt = (d: Date) => d.toISOString().replace("T", " ").slice(0, 19);
     await writeFile(
       path.join(outDir, "account", `photo_${id}.json`),
