@@ -27,10 +27,12 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
   redirect("/admin/upload");
 }
 
+// ログアウトしてフォトストリームへ移る(非公開のページにいたときも、見つからない画面にならないように)。
+// Cookie を消すので、ブラウザに残った管理者向けの画面(非公開の写真など)も読み直される
 export async function logout() {
   const supabase = await createSupabaseServerClient();
   await supabase.auth.signOut();
-  redirect("/admin/login");
+  redirect("/");
 }
 
 export type CreateAlbumResult = { ok: true; album: AlbumOption } | { ok: false; error: string };
