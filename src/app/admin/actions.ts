@@ -72,23 +72,16 @@ export async function deletePhoto(photoId: string, albumId: string | null = null
   const db = serviceClient();
   const { data: photo, error: findError } = await db
     .from("photos")
-    .select("id, is_public, posted_at")
+    .select("id, is_public")
     .eq("id", photoId)
-    .maybeSingle<{ id: string; is_public: boolean; posted_at: string }>();
+    .maybeSingle<{ id: string; is_public: boolean }>();
   if (findError) return { error: `写真の取得に失敗しました: ${findError.message}` };
   if (!photo) return { error: "写真が見つかりません(すでに削除されています)" };
 
-  // 消した後に移る先。詳細ページの前後の移動と同じ並び(アルバムから開いていればアルバムの順。
-  // そうでなければ投稿日時の順で、非公開写真は非公開写真も含めた並び)
+  // 消した後に移る先。アルバムから開いていればアルバムの順、そうでなければフォトストリームの順
+  // (管理者なので、非公開写真も含めた並び)
   const album = albumId ? await getAlbumContextForAdmin(albumId, photo.id).catch(() => null) : null;
-  let next: { newerId: string | null; olderId: string | null } | undefined;
-  if (!album && photo.is_public) {
-    const { data } = await db.rpc("photo_neighbors", { target: photoId });
-    const row = (data as { newer_id: string | null; older_id: string | null }[] | null)?.[0];
-    next = row && { newerId: row.newer_id, olderId: row.older_id };
-  } else if (!album) {
-    next = await getNeighborsForAdmin(photo).catch(() => undefined);
-  }
+  const next = album ? undefined : await getNeighborsForAdmin(photo.id).catch(() => undefined);
 
   try {
     await createStorageFromEnv().deletePhoto(photo.id, photo.is_public);

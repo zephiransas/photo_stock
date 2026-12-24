@@ -156,38 +156,15 @@ export async function getAlbumPageForAdmin(albumId: string, cursor: string | nul
 }
 
 /**
- * 非公開写真を含めた、投稿日時の並びでの前後の写真。
- * 非公開写真の詳細ページで使う(アルバムの写真はまとめて投稿されていることが多いので、ほぼアルバムの順に進める)
+ * 非公開写真を含めた、フォトストリームの並び(撮影日時の順)での前後の写真。
+ * 非公開写真の詳細ページと、写真を削除した後の移る先で使う
  */
-export async function getNeighborsForAdmin(photo: {
-  id: string;
-  posted_at: string;
-}): Promise<{ newerId: string | null; olderId: string | null }> {
-  const db = serviceClient();
-  // (posted_at, id) の大小で比べる。公開のフォトストリーム(photo_neighbors)と同じ並び。
-  // 日時には + や : が入るので " で囲む
-  const at = photo.posted_at;
-  const [newer, older] = await Promise.all([
-    db
-      .from("photos")
-      .select("id")
-      .or(`posted_at.gt."${at}",and(posted_at.eq."${at}",id.gt.${photo.id})`)
-      .order("posted_at", { ascending: true })
-      .order("id", { ascending: true })
-      .limit(1)
-      .maybeSingle<{ id: string }>(),
-    db
-      .from("photos")
-      .select("id")
-      .or(`posted_at.lt."${at}",and(posted_at.eq."${at}",id.lt.${photo.id})`)
-      .order("posted_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(1)
-      .maybeSingle<{ id: string }>(),
-  ]);
-  if (newer.error) throw new Error(`前後の写真の取得に失敗しました: ${newer.error.message}`);
-  if (older.error) throw new Error(`前後の写真の取得に失敗しました: ${older.error.message}`);
-  return { newerId: newer.data?.id ?? null, olderId: older.data?.id ?? null };
+export async function getNeighborsForAdmin(photoId: string): Promise<{ newerId: string | null; olderId: string | null }> {
+  // secret キーで呼ぶので、RLS を通さずに非公開写真も含めた並びになる
+  const { data, error } = await serviceClient().rpc("photo_timeline_neighbors", { target: photoId });
+  if (error) throw new Error(`前後の写真の取得に失敗しました: ${error.message}`);
+  const row = (data as { newer_id: string | null; older_id: string | null }[])[0];
+  return { newerId: row?.newer_id ?? null, olderId: row?.older_id ?? null };
 }
 
 // 非公開写真の詳細。公開写真は getPhoto(キャッシュあり)を使うので、ここでは非公開写真だけを返す
@@ -212,7 +189,7 @@ export async function getPrivatePhotoForAdmin(id: string): Promise<PhotoDetail |
   if (albumsRes.error) throw new Error(`アルバムの取得に失敗しました: ${albumsRes.error.message}`);
 
   const row = photoRes.data;
-  const [signed, neighbors] = await Promise.all([privateVariantUrls([row.id]), getNeighborsForAdmin(row)]);
+  const [signed, neighbors] = await Promise.all([privateVariantUrls([row.id]), getNeighborsForAdmin(row.id)]);
   const urlFor: VariantUrl = signed.get(row.id)!;
   return buildDetail(
     row,

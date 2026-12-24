@@ -18,6 +18,7 @@ export type PhotoCard = {
   height: number;
   src: string; // グリッド用の小さい画像
   srcSet: string;
+  date?: string; // フォトストリームでの日付の見出し(YYYY-MM-DD。撮影日、なければ投稿日)
 };
 
 export type Page = {
@@ -144,35 +145,36 @@ export function isUuid(value: string) {
   return UUID_RE.test(value);
 }
 
-// フォトストリーム: 投稿日時の新しい順
+// フォトストリーム: 撮影日時の新しい順(撮影日時のない写真は投稿日時で並べる。DB の shot_at 列)
 export async function getStreamPage(cursor: string | null): Promise<Page> {
   "use cache";
   cacheLife("photos");
   cacheTag("photos");
 
-  let cursorPostedAt: string | null = null;
+  let cursorShotAt: string | null = null;
   let cursorId: string | null = null;
   if (cursor) {
-    const [postedAt, id] = decodeCursor(cursor);
-    if (!postedAt || !id || !isUuid(id) || Number.isNaN(Date.parse(postedAt))) {
+    const [shotAt, id] = decodeCursor(cursor);
+    if (!shotAt || !id || !isUuid(id) || Number.isNaN(Date.parse(shotAt))) {
       return { photos: [], nextCursor: null };
     }
-    cursorPostedAt = postedAt;
+    cursorShotAt = shotAt;
     cursorId = id;
   }
 
-  const { data, error } = await supabase().rpc("photo_stream", {
-    cursor_posted_at: cursorPostedAt,
+  const { data, error } = await supabase().rpc("photo_timeline", {
+    cursor_shot_at: cursorShotAt,
     cursor_id: cursorId,
     page_size: PAGE_SIZE,
   });
   if (error) throw new Error(`フォトストリームの取得に失敗しました: ${error.message}`);
 
-  const rows = data as PhotoRow[];
+  // shot_at はタイムゾーンなしの日時(例: 2021-10-21T14:05:00)なので、先頭の 10 文字が日付
+  const rows = data as (PhotoRow & { shot_at: string })[];
   const last = rows.at(-1);
   return {
-    photos: rows.map(toCard),
-    nextCursor: rows.length === PAGE_SIZE && last ? encodeCursor([last.posted_at, last.id]) : null,
+    photos: rows.map((row) => ({ ...toCard(row), date: row.shot_at.slice(0, 10) })),
+    nextCursor: rows.length === PAGE_SIZE && last ? encodeCursor([last.shot_at, last.id]) : null,
   };
 }
 
@@ -195,7 +197,7 @@ export async function getPhoto(id: string): Promise<PhotoDetail | null> {
       .select("albums!inner(id, title)")
       .eq("photo_id", id)
       .returns<{ albums: { id: string; title: string } }[]>(),
-    db.rpc("photo_neighbors", { target: id }),
+    db.rpc("photo_timeline_neighbors", { target: id }),
   ]);
 
   if (photoRes.error) throw new Error(`写真の取得に失敗しました: ${photoRes.error.message}`);

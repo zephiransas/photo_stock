@@ -9,6 +9,27 @@ import type { Page, PhotoCard } from "@/lib/photos";
 // 行の高さは CSS 変数 --row-h(スマホ 110px / それ以外 220px)。
 const MAX_ROW_HEIGHT = 220;
 
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+
+// 日付の見出し: 2021-10-21 → 2021年10月21日(木)
+function formatDate(date: string) {
+  const [y, m, d] = date.split("-").map(Number);
+  const weekday = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${y}年${m}月${d}日(${weekday})`;
+}
+
+// 続けて同じ日付の写真をまとめる(写真に date がなければ、見出しなしの 1 つのまとまり)
+function groupByDate(photos: PhotoCard[]) {
+  const groups: { date: string | null; photos: PhotoCard[] }[] = [];
+  for (const photo of photos) {
+    const date = photo.date ?? null;
+    const last = groups.at(-1);
+    if (last && last.date === date) last.photos.push(photo);
+    else groups.push({ date, photos: [photo] });
+  }
+  return groups;
+}
+
 type Props = {
   initial: Page;
   endpoint: string; // 続きを読み込む API(?cursor= を付けて呼ぶ)
@@ -61,34 +82,17 @@ export function PhotoGrid({ initial, endpoint, albumId }: Props) {
 
   return (
     <div>
-      <div className="flex flex-wrap gap-1 [--row-h:110px] sm:[--row-h:220px]">
-        {photos.map((photo) => {
-          const ratio = photo.width / photo.height;
-          return (
-            <Link
-              key={photo.id}
-              href={albumId ? `/photos/${photo.id}?album=${albumId}` : `/photos/${photo.id}`}
-              prefetch={false}
-              className="relative block overflow-hidden bg-neutral-200 dark:bg-neutral-800"
-              style={{ flexGrow: ratio, flexBasis: `calc(${ratio} * var(--row-h))` }}
-            >
-              <span className="block" style={{ paddingBottom: `${100 / ratio}%` }} />
-              {/* eslint-disable-next-line @next/next/no-img-element -- 縮小版は CDN から直接配信する */}
-              <img
-                src={photo.src}
-                srcSet={photo.srcSet}
-                sizes={`${Math.round(ratio * MAX_ROW_HEIGHT * 1.5)}px`}
-                alt={photo.title}
-                loading="lazy"
-                decoding="async"
-                className="absolute inset-0 h-full w-full object-cover transition-opacity hover:opacity-90"
-              />
-            </Link>
-          );
-        })}
-        {/* 最終行が横に引き伸ばされすぎないようにする */}
-        <div style={{ flexGrow: 10, flexBasis: 0 }} aria-hidden />
-      </div>
+      {/* フォトストリームでは撮影日ごとに見出しを付ける(アルバムでは写真に date がないので見出しなし) */}
+      {groupByDate(photos).map((group, i) => (
+        <section key={group.date ?? i} className={group.date ? "mb-8" : undefined}>
+          {group.date && (
+            <h2 className="mb-2 text-sm font-semibold text-neutral-700 dark:text-neutral-300">
+              <time dateTime={group.date}>{formatDate(group.date)}</time>
+            </h2>
+          )}
+          <JustifiedRows photos={group.photos} albumId={albumId} />
+        </section>
+      ))}
 
       <div ref={sentinel} className="py-8 text-center text-sm text-neutral-500">
         {loading && "読み込み中…"}
@@ -102,6 +106,39 @@ export function PhotoGrid({ initial, endpoint, albumId }: Props) {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+function JustifiedRows({ photos, albumId }: { photos: PhotoCard[]; albumId?: string }) {
+  return (
+    <div className="flex flex-wrap gap-1 [--row-h:110px] sm:[--row-h:220px]">
+      {photos.map((photo) => {
+        const ratio = photo.width / photo.height;
+        return (
+          <Link
+            key={photo.id}
+            href={albumId ? `/photos/${photo.id}?album=${albumId}` : `/photos/${photo.id}`}
+            prefetch={false}
+            className="relative block overflow-hidden bg-neutral-200 dark:bg-neutral-800"
+            style={{ flexGrow: ratio, flexBasis: `calc(${ratio} * var(--row-h))` }}
+          >
+            <span className="block" style={{ paddingBottom: `${100 / ratio}%` }} />
+            {/* eslint-disable-next-line @next/next/no-img-element -- 縮小版は CDN から直接配信する */}
+            <img
+              src={photo.src}
+              srcSet={photo.srcSet}
+              sizes={`${Math.round(ratio * MAX_ROW_HEIGHT * 1.5)}px`}
+              alt={photo.title}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover transition-opacity hover:opacity-90"
+            />
+          </Link>
+        );
+      })}
+      {/* 最終行が横に引き伸ばされすぎないようにする */}
+      <div style={{ flexGrow: 10, flexBasis: 0 }} aria-hidden />
     </div>
   );
 }
