@@ -1,4 +1,5 @@
 import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { cacheLife, cacheTag } from "next/cache";
 import { supabase } from "./supabase";
 import { scaledWidth, srcSetFrom, variantUrl, type VariantSize } from "./images";
@@ -38,6 +39,16 @@ export type PhotoDetail = PhotoCard & {
   albums: { id: string; title: string }[];
   newerId: string | null;
   olderId: string | null;
+};
+
+// アルバムから写真を開いたときの、アルバムの中での位置と前後の写真(アルバムの並び順)
+export type AlbumContext = {
+  albumId: string;
+  title: string;
+  index: number; // 何枚目か(1 から)
+  total: number;
+  prevId: string | null;
+  nextId: string | null;
 };
 
 export type AlbumSummary = {
@@ -290,4 +301,57 @@ export async function getAlbumPage(albumId: string, cursor: string | null): Prom
     photos: data.map((r) => toCard(r.photos)),
     nextCursor: data.length === PAGE_SIZE && last ? encodeCursor([last.position]) : null,
   };
+}
+
+/**
+ * アルバムの中での位置と前後の写真。写真がそのアルバムに入っていなければ null。
+ * 渡したクライアントの権限で読む(公開用のクライアントなら RLS で公開写真だけを数える)
+ */
+export async function queryAlbumContext(
+  db: SupabaseClient,
+  albumId: string,
+  photoId: string,
+): Promise<AlbumContext | null> {
+  if (!isUuid(albumId) || !isUuid(photoId)) return null;
+  const { data: current, error } = await db
+    .from("album_photos")
+    .select("position")
+    .eq("album_id", albumId)
+    .eq("photo_id", photoId)
+    .maybeSingle<{ position: number }>();
+  if (error) throw new Error(`アルバムの中の位置の取得に失敗しました: ${error.message}`);
+  if (!current) return null;
+
+  const entries = () => db.from("album_photos").select("photo_id").eq("album_id", albumId);
+  const count = () => db.from("album_photos").select("photo_id", { count: "exact", head: true }).eq("album_id", albumId);
+  const [album, prev, next, before, total] = await Promise.all([
+    db.from("albums").select("title").eq("id", albumId).maybeSingle<{ title: string }>(),
+    entries()
+      .lt("position", current.position)
+      .order("position", { ascending: false })
+      .limit(1)
+      .maybeSingle<{ photo_id: string }>(),
+    entries().gt("position", current.position).order("position").limit(1).maybeSingle<{ photo_id: string }>(),
+    count().lt("position", current.position),
+    count(),
+  ]);
+  for (const res of [album, prev, next, before, total]) {
+    if (res.error) throw new Error(`アルバムの中の位置の取得に失敗しました: ${res.error.message}`);
+  }
+  if (!album.data) return null;
+  return {
+    albumId,
+    title: album.data.title,
+    index: (before.count ?? 0) + 1,
+    total: total.count ?? 0,
+    prevId: prev.data?.photo_id ?? null,
+    nextId: next.data?.photo_id ?? null,
+  };
+}
+
+export async function getAlbumContext(albumId: string, photoId: string): Promise<AlbumContext | null> {
+  "use cache";
+  cacheLife("photos");
+  cacheTag("photos");
+  return queryAlbumContext(supabase(), albumId, photoId);
 }

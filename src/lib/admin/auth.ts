@@ -1,6 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { io } from "next/cache";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { isAdminEmail } from "./emails";
@@ -42,13 +43,14 @@ export async function getAdminIfSignedIn(): Promise<Admin | null> {
   return getAdmin();
 }
 
-// ログイン中の管理者。未ログイン・管理者以外は null
-export async function getAdmin(): Promise<Admin | null> {
+// ログイン中の管理者。未ログイン・管理者以外は null。
+// 1 つのページの中で何度呼んでも、Supabase への問い合わせは 1 回にする(React の cache。リクエストごとに捨てられる)
+export const getAdmin = cache(async (): Promise<Admin | null> => {
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user || !isAdminEmail(data.user.email)) return null;
   return { id: data.user.id, email: data.user.email! };
-}
+});
 
 export async function requireAdmin(): Promise<Admin> {
   const admin = await getAdmin();

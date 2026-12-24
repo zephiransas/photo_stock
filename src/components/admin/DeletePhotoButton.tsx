@@ -3,8 +3,9 @@
 import { useState, useTransition } from "react";
 import { deletePhoto } from "@/app/admin/actions";
 
-// 写真詳細ページの削除ボタン(管理者だけに表示)。押すと確認を出し、もう一度押すと削除する
-export function DeletePhotoButton({ photoId }: { photoId: string }) {
+// 写真詳細ページの削除ボタン(管理者だけに表示)。押すと確認を出し、もう一度押すと削除する。
+// アルバムから開いているとき(albumId)は、消した後もアルバムの中の次の写真へ移る
+export function DeletePhotoButton({ photoId, albumId }: { photoId: string; albumId: string | null }) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -13,7 +14,7 @@ export function DeletePhotoButton({ photoId }: { photoId: string }) {
     setError(null);
     startTransition(async () => {
       // 成功するとサーバー側で次の写真へリダイレクトするので、戻ってくるのは失敗したときだけ
-      const result = await deletePhoto(photoId);
+      const result = await deletePhoto(photoId, albumId);
       if (result?.error) setError(result.error);
     });
   }

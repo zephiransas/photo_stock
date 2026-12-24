@@ -7,8 +7,8 @@ import { PrivateBadge } from "@/components/PrivateBadge";
 import { ShareButtons } from "@/components/ShareButtons";
 import { DeletePhotoButton } from "@/components/admin/DeletePhotoButton";
 import { getAdminIfSignedIn } from "@/lib/admin/auth";
-import { getPrivatePhotoForAdmin } from "@/lib/admin/photos";
-import { getPhoto, type ExifSummary } from "@/lib/photos";
+import { getAlbumContextForAdmin, getPrivatePhotoForAdmin } from "@/lib/admin/photos";
+import { getAlbumContext, getPhoto, isUuid, type ExifSummary } from "@/lib/photos";
 import { photoUrl, SITE_NAME } from "@/lib/site";
 
 export async function generateMetadata({ params }: PageProps<"/photos/[id]">): Promise<Metadata> {
@@ -56,12 +56,12 @@ function formatExif(exif: ExifSummary) {
 }
 
 // 管理者でログインしているときだけ出す操作。ログイン状態はリクエストごとに読むので、Suspense の中で描画する
-async function AdminActions({ photoId }: { photoId: string }) {
+async function AdminActions({ photoId, albumId }: { photoId: string; albumId: string | null }) {
   const admin = await getAdminIfSignedIn();
   if (!admin) return null;
   return (
     <div className="border-t border-neutral-200 pt-3 dark:border-neutral-800">
-      <DeletePhotoButton photoId={photoId} />
+      <DeletePhotoButton photoId={photoId} albumId={albumId} />
     </div>
   );
 }
@@ -74,15 +74,37 @@ async function loadPhoto(id: string) {
   return admin ? getPrivatePhotoForAdmin(id) : null;
 }
 
-async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) {
-  const { id } = await params;
+// アルバムから開いたとき(?album=)の、アルバムの中での位置。管理者には非公開写真も含めて数える
+async function loadAlbumContext(albumId: string, photoId: string) {
+  const admin = await getAdminIfSignedIn();
+  return admin ? getAlbumContextForAdmin(albumId, photoId) : getAlbumContext(albumId, photoId);
+}
+
+async function PhotoView({ params, searchParams }: PageProps<"/photos/[id]">) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
   const photo = await loadPhoto(id);
   if (!photo) notFound();
 
-  // フォトストリームは新しい順なので、左(前)が新しい写真、右(次)が古い写真
+  // アルバムから開いたときは、アルバムの並び順で前後へ移る(写真がそのアルバムに入っていなければ使わない)
+  const albumParam = typeof query.album === "string" && isUuid(query.album) ? query.album : null;
+  const album = albumParam ? await loadAlbumContext(albumParam, photo.id) : null;
+
+  // それ以外は投稿日時の順。フォトストリームは新しい順なので、左(前)が新しい写真、右(次)が古い写真
   // (非公開写真では、非公開写真も含めた投稿日時の順)
-  const prevHref = photo.newerId ? `/photos/${photo.newerId}` : null;
-  const nextHref = photo.olderId ? `/photos/${photo.olderId}` : null;
+  const nav = album
+    ? {
+        prevHref: album.prevId ? `/photos/${album.prevId}?album=${album.albumId}` : null,
+        nextHref: album.nextId ? `/photos/${album.nextId}?album=${album.albumId}` : null,
+        prevLabel: "← 前の写真",
+        nextLabel: "次の写真 →",
+      }
+    : {
+        prevHref: photo.newerId ? `/photos/${photo.newerId}` : null,
+        nextHref: photo.olderId ? `/photos/${photo.olderId}` : null,
+        prevLabel: "← 新しい写真",
+        nextLabel: "古い写真 →",
+      };
+  const { prevHref, nextHref } = nav;
   const exif = formatExif(photo.exif);
 
   return (
@@ -101,17 +123,30 @@ async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) 
         />
       </div>
 
-      <nav className="mt-3 flex justify-between text-sm">
+      {/* 左右の列を同じ幅にして、アルバム名を真ん中に置く(長いアルバム名は省略する) */}
+      <nav className="mt-3 grid grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center gap-3 text-sm">
         {prevHref ? (
-          <Link href={prevHref} className="hover:underline">
-            ← 新しい写真
+          <Link href={prevHref} className="justify-self-start hover:underline">
+            {nav.prevLabel}
           </Link>
         ) : (
           <span />
         )}
+        {album ? (
+          <p className="min-w-0 truncate text-center text-neutral-500">
+            <Link href={`/albums/${album.albumId}`} className="hover:underline">
+              {album.title}
+            </Link>
+            <span className="ml-2 whitespace-nowrap">
+              {album.index} / {album.total}
+            </span>
+          </p>
+        ) : (
+          <span />
+        )}
         {nextHref ? (
-          <Link href={nextHref} className="hover:underline">
-            古い写真 →
+          <Link href={nextHref} className="justify-self-end hover:underline">
+            {nav.nextLabel}
           </Link>
         ) : (
           <span />
@@ -170,7 +205,7 @@ async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) 
           {/* 非公開写真は管理者にしか見えないので、共有ボタンは出さない */}
           {photo.isPublic && <ShareButtons url={photoUrl(photo.id)} title={photo.title} />}
           <Suspense fallback={null}>
-            <AdminActions photoId={photo.id} />
+            <AdminActions photoId={photo.id} albumId={album?.albumId ?? null} />
           </Suspense>
         </div>
       </div>
@@ -178,10 +213,10 @@ async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) 
   );
 }
 
-export default function PhotoPage({ params }: PageProps<"/photos/[id]">) {
+export default function PhotoPage({ params, searchParams }: PageProps<"/photos/[id]">) {
   return (
     <Suspense fallback={<div className="h-[80vh] animate-pulse bg-neutral-100 dark:bg-neutral-900" />}>
-      <PhotoView params={params} />
+      <PhotoView params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

@@ -12,9 +12,10 @@ const MAX_ROW_HEIGHT = 220;
 type Props = {
   initial: Page;
   endpoint: string; // 続きを読み込む API(?cursor= を付けて呼ぶ)
+  albumId?: string; // アルバムの中の写真なら、詳細ページでアルバムの順に前後へ移れるよう ?album= を付ける
 };
 
-export function PhotoGrid({ initial, endpoint }: Props) {
+export function PhotoGrid({ initial, endpoint, albumId }: Props) {
   const [photos, setPhotos] = useState<PhotoCard[]>(initial.photos);
   const [cursor, setCursor] = useState<string | null>(initial.nextCursor);
   const [loading, setLoading] = useState(false);
@@ -66,7 +67,7 @@ export function PhotoGrid({ initial, endpoint }: Props) {
           return (
             <Link
               key={photo.id}
-              href={`/photos/${photo.id}`}
+              href={albumId ? `/photos/${photo.id}?album=${albumId}` : `/photos/${photo.id}`}
               prefetch={false}
               className="relative block overflow-hidden bg-neutral-200 dark:bg-neutral-800"
               style={{ flexGrow: ratio, flexBasis: `calc(${ratio} * var(--row-h))` }}
