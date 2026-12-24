@@ -24,5 +24,6 @@ primary_region = "nrt"
 
 [[vm]]
   size = "shared-cpu-1x"
-  # 閲覧だけなら 80MB 程度だが、アップロード時の画像処理(24MP の JPEG)で 250MB 近くまで使う
+  # 閲覧だけなら 130MB 程度。アップロード時の画像処理(45MP の JPEG)で 300MB 近くまで使う。
+  # メモリ割り当ては jemalloc(Dockerfile)。glibc のままだと続けてアップロードしたときにメモリが戻らず、512MB で足りなくなる
   memory = "512mb"
