@@ -38,6 +38,7 @@ S3 非公開バケット: 元画像、非公開写真の縮小版(Web からは�
 - `src/proxy.ts` … 管理画面のログイン確認、ログイン中のトークン更新(管理画面と写真詳細ページ)
 - `supabase/migrations/` … テーブル・RLS・関数
 - `infra/` … AWS の CloudFormation テンプレートとデプロイスクリプト
+- `.github/workflows/deploy.yml` … main にマージされたら fly.io にデプロイ
 - `.github/workflows/db-backup.yml` … DB の週 1 回のバックアップ
 - `scripts/import-flickr.ts` … Flickr エクスポートの取り込み
 
@@ -125,6 +126,14 @@ grep -E '^(SUPABASE_URL|SUPABASE_PUBLISHABLE_KEY|SUPABASE_SECRET_KEY|ADMIN_EMAIL
 
 fly deploy --remote-only --ha=false   # マシン 1 台
 ```
+
+2 回目からは、main にマージすると GitHub Actions(`.github/workflows/deploy.yml`)が同じコマンドでデプロイする。
+
+- リポジトリの Secrets に `FLY_API_TOKEN` を登録する。値は GitHub Actions 専用の deploy トークン(ダッシュボードのアプリの Tokens で、名前を `github-actions` などにして発行する)。`.env.prod` のトークンとは分けておくと、片方だけ取り消せる
+- `*.md`、`infra/`、`db-backup.yml` だけの変更ではデプロイしない(Docker イメージが変わらないため)
+- マイグレーション(`supabase/migrations/`)を含む変更は自動ではデプロイしない(DB に反映する前に新しいコードが動かないように)。手元で `supabase db push` をしてから、Actions のタブの「Deploy」→「Run workflow」でデプロイする
+- secrets(`fly secrets import`)は自動では変わらない。手元で変える
+- 失敗すると GitHub からメールが届く。手元から `fly deploy` しても同じように反映される
 
 初回だけ、独自ドメインの証明書と DNS を設定する。
 

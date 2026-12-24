@@ -1,0 +1,76 @@
+# main にマージされたら fly.io にデプロイする。
+#
+# 必要な Secrets(Settings → Secrets and variables → Actions):
+#   FLY_API_TOKEN  アプリ photo-zephiransas だけを扱える deploy トークン(README の「4. fly.io」)
+#
+# マイグレーション(supabase/migrations/)を含む変更は、DB に反映する前に新しいコードが動くと
+# 壊れるおそれがあるので、自動ではデプロイしない。手元で `supabase db push` をしてから、
+# Actions のタブの「Deploy」→「Run workflow」で手動でデプロイする。
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    # アプリの中身(Docker イメージ)が変わらない変更ではデプロイしない
+    paths-ignore:
+      - "**.md"
+      - "infra/**"
+      - ".github/workflows/db-backup.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# デプロイは 1 つずつ。途中のデプロイは止めず、後のものを待たせる
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  # flyctl は手元と同じ版に合わせる。上げるときは Docker Hub の flyio/flyctl のタグとダイジェストを書き換える
+  FLYCTL_IMAGE: flyio/flyctl:v0.5.40@sha256:af9b04f15ef8ee1ab130d4684bd759788d8a79a7af78aa70dc5316fffc01edeb
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0 # マイグレーションの有無を前回の main と比べるため
+          persist-credentials: false
+
+      - name: Check migrations
+        id: migrations
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- supabase/migrations)"
+          if [ -n "$changed" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::マイグレーションを含むので自動デプロイしません。supabase db push の後に Run workflow でデプロイしてください"
+            {
+              echo "### デプロイしていません"
+              echo "マイグレーションを含む変更です。手元で \`supabase db push\` をしてから、Actions のタブの「Deploy」→「Run workflow」でデプロイしてください。"
+              echo
+              echo '```'
+              echo "$changed"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Deploy
+        if: steps.migrations.outputs.skip != 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          # イメージはリモートのビルダーで作る。マシンは 1 台のまま
+          docker run --rm -e FLY_API_TOKEN -v "$PWD:/work" -w /work "$FLYCTL_IMAGE" \
+            deploy --remote-only --ha=false
+          {
+            echo "### デプロイしました"
+            echo "\`${GITHUB_SHA::7}\` → https://photo.zephiransas.com"
+          } >> "$GITHUB_STEP_SUMMARY"
