@@ -9,7 +9,9 @@
 - コード・ドキュメント・インフラ設定・ワークフローなど、リポジトリへの変更はすべて PR 経由にする。main に直接コミット・push しない
   - main から作業ブランチを切る(`feature/…`、`fix/…`、`docs/…`、`infra/…` など)
   - 作業ブランチを push して PR を作る。main へのマージはユーザーが行う(マージしない)
-- コミットは 1Password の「GitHub(zephiransas)」の SSH キーで署名する(このリポジトリの git 設定に指定済み。署名を外さない)
+- コミットは `~/.ssh/github_zephiransas_signing` の SSH キーで署名する(このリポジトリの git 設定に指定済み。署名を外さない)
+  - 1Password を通さないので、PC から離れているときもコミットできる。GitHub には Signing Key として登録済み
+  - push は HTTPS で、認証は gh のログイン情報を使う(このリポジトリの git 設定に指定済み)
 - 本番への反映(マイグレーション、`infra/deploy.sh`、`fly deploy`、secrets の変更など)が必要な変更は、PR の本文に手順を書き、マージ後にユーザーと確認してから行う
 
 ## PR の書き方
