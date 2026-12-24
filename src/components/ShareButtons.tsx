@@ -30,9 +30,13 @@ const BUTTON = "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm";
 const OUTLINE = `${BUTTON} border border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800`;
 
 export function ShareButtons({ url, title }: { url: string; title: string }) {
-  const text = title ? `${title} | ${SITE_NAME}` : SITE_NAME;
-  const xHref = `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
-  const lineHref = `https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+  // X・LINE の本文は写真の題名だけにする(サイト名を入れると、ドメイン名がリンクになって写真へのリンクと 2 つ並ぶため)。
+  // 題名のない写真は本文なしで、写真へのリンクだけにする
+  const textParam = title ? `&text=${encodeURIComponent(title)}` : "";
+  const xHref = `https://x.com/intent/tweet?url=${encodeURIComponent(url)}${textParam}`;
+  const lineHref = `https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(url)}${textParam}`;
+  // 端末の共有メニュー(「その他」)の title はメールの件名などに使われるので、題名がなければサイト名にする
+  const shareTitle = title || SITE_NAME;
 
   const canNativeShare = useCanNativeShare();
   const [copied, setCopied] = useState(false);
@@ -54,7 +58,7 @@ export function ShareButtons({ url, title }: { url: string; title: string }) {
 
   function nativeShare() {
     // 共有メニューを閉じたときも AbortError になるので、エラーは無視する
-    navigator.share({ title: text, url }).catch(() => {});
+    navigator.share({ title: shareTitle, url }).catch(() => {});
   }
 
   return (
