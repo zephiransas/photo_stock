@@ -1,7 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { supabase } from "./supabase";
-import { scaledWidth, srcSet, variantUrl } from "./images";
+import { scaledWidth, srcSetFrom, variantUrl, type VariantSize } from "./images";
 import type { ExifSummary } from "./image-processing";
 
 // DB へのアクセスはすべてここを通す。'use cache' で結果をサーバーのメモリにキャッシュする(期間は next.config.ts の "photos"。本番 1 時間)ので、
@@ -30,6 +30,7 @@ export type PhotoDetail = PhotoCard & {
   description: string;
   takenAt: string | null;
   postedAt: string;
+  isPublic: boolean; // 非公開写真は管理者にだけ見せる(src/lib/admin/photos.ts)
   exif: ExifSummary;
   tags: string[];
   largeSrc: string;
@@ -45,9 +46,10 @@ export type AlbumSummary = {
   description: string;
   photoCount: number;
   cover: PhotoCard | null;
+  isPrivate?: boolean; // 公開写真が 1 枚もないアルバム(管理者にだけ見せる)
 };
 
-type PhotoRow = {
+export type PhotoRow = {
   id: string;
   title: string;
   description: string;
@@ -59,7 +61,10 @@ type PhotoRow = {
   tags: string[];
 };
 
-const CARD_COLUMNS = "id, title, width, height";
+export const CARD_COLUMNS = "id, title, width, height";
+export const DETAIL_COLUMNS = "id, title, description, taken_at, posted_at, width, height, exif, tags";
+
+export type VariantUrl = (size: VariantSize) => string;
 
 function imageBaseUrl() {
   const url = process.env.IMAGE_BASE_URL;
@@ -67,23 +72,58 @@ function imageBaseUrl() {
   return url;
 }
 
-function toCard(row: Pick<PhotoRow, "id" | "title" | "width" | "height">): PhotoCard {
+// 公開写真の縮小版の URL(CDN)
+export function publicVariantUrl(photoId: string): VariantUrl {
   const base = imageBaseUrl();
+  return (size) => variantUrl(base, photoId, size);
+}
+
+export function buildCard(row: Pick<PhotoRow, "id" | "title" | "width" | "height">, urlFor: VariantUrl): PhotoCard {
   return {
     id: row.id,
     title: row.title,
     width: row.width,
     height: row.height,
-    src: variantUrl(base, row.id, 640),
-    srcSet: srcSet(base, row.id, row.width, row.height),
+    src: urlFor(640),
+    srcSet: srcSetFrom(row.width, row.height, urlFor),
   };
 }
 
-function encodeCursor(parts: (string | number)[]) {
+function toCard(row: Pick<PhotoRow, "id" | "title" | "width" | "height">): PhotoCard {
+  return buildCard(row, publicVariantUrl(row.id));
+}
+
+export function buildDetail(
+  row: PhotoRow,
+  isPublic: boolean,
+  urlFor: VariantUrl,
+  albums: { id: string; title: string }[],
+  neighbors: { newerId: string | null; olderId: string | null },
+): PhotoDetail {
+  return {
+    ...buildCard(row, urlFor),
+    description: row.description,
+    takenAt: row.taken_at,
+    postedAt: row.posted_at,
+    isPublic,
+    exif: row.exif ?? {},
+    tags: row.tags ?? [],
+    largeSrc: urlFor(2048),
+    ogImage: {
+      url: urlFor(1280),
+      width: scaledWidth(row.width, row.height, 1280),
+      height: scaledWidth(row.height, row.width, 1280),
+    },
+    albums,
+    ...neighbors,
+  };
+}
+
+export function encodeCursor(parts: (string | number)[]) {
   return Buffer.from(parts.join("~")).toString("base64url");
 }
 
-function decodeCursor(cursor: string) {
+export function decodeCursor(cursor: string) {
   return Buffer.from(cursor, "base64url").toString("utf8").split("~");
 }
 
@@ -136,7 +176,7 @@ export async function getPhoto(id: string): Promise<PhotoDetail | null> {
   const [photoRes, albumsRes, neighborsRes] = await Promise.all([
     db
       .from("photos")
-      .select("id, title, description, taken_at, posted_at, width, height, exif, tags")
+      .select(DETAIL_COLUMNS)
       .eq("id", id)
       .maybeSingle<PhotoRow>(),
     db
@@ -155,23 +195,13 @@ export async function getPhoto(id: string): Promise<PhotoDetail | null> {
   const row = photoRes.data;
   const neighbors = (neighborsRes.data as { newer_id: string | null; older_id: string | null }[])[0];
 
-  return {
-    ...toCard(row),
-    description: row.description,
-    takenAt: row.taken_at,
-    postedAt: row.posted_at,
-    exif: row.exif ?? {},
-    tags: row.tags ?? [],
-    largeSrc: variantUrl(imageBaseUrl(), row.id, 2048),
-    ogImage: {
-      url: variantUrl(imageBaseUrl(), row.id, 1280),
-      width: scaledWidth(row.width, row.height, 1280),
-      height: scaledWidth(row.height, row.width, 1280),
-    },
-    albums: (albumsRes.data ?? []).map((r) => r.albums),
-    newerId: neighbors?.newer_id ?? null,
-    olderId: neighbors?.older_id ?? null,
-  };
+  return buildDetail(
+    row,
+    true,
+    publicVariantUrl(row.id),
+    (albumsRes.data ?? []).map((r) => r.albums),
+    { newerId: neighbors?.newer_id ?? null, olderId: neighbors?.older_id ?? null },
+  );
 }
 
 export async function getAlbums(): Promise<AlbumSummary[]> {

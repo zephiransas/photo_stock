@@ -30,8 +30,8 @@ function requireEnv(name: string): string {
 
 export type PhotoStorage = ReturnType<typeof createStorageFromEnv>;
 
-export function createStorageFromEnv() {
-  const s3 = new S3Client({
+export function createS3ClientFromEnv() {
+  return new S3Client({
     region: requireEnv("S3_REGION"),
     endpoint: process.env.S3_ENDPOINT || undefined, // Cloudflare R2 やローカルの Supabase Storage を使う場合だけ指定
     forcePathStyle: Boolean(process.env.S3_ENDPOINT),
@@ -40,6 +40,15 @@ export function createStorageFromEnv() {
       secretAccessKey: requireEnv("S3_SECRET_ACCESS_KEY"),
     },
   });
+}
+
+// 非公開写真の縮小版の置き場所(非公開バケットの中)
+export function privateVariantKey(photoId: string, size: VariantSize) {
+  return `variants/${variantKey(photoId, size)}`;
+}
+
+export function createStorageFromEnv() {
+  const s3 = createS3ClientFromEnv();
   const publicBucket = requireEnv("PUBLIC_BUCKET");
   const privateBucket = requireEnv("PRIVATE_BUCKET");
   const originalStorageClass = (process.env.ORIGINAL_STORAGE_CLASS || undefined) as StorageClass | undefined;
@@ -70,7 +79,7 @@ export function createStorageFromEnv() {
           s3.send(
             new PutObjectCommand({
               Bucket: isPublic ? publicBucket : privateBucket,
-              Key: isPublic ? variantKey(photoId, size) : `variants/${variantKey(photoId, size)}`,
+              Key: isPublic ? variantKey(photoId, size) : privateVariantKey(photoId, size),
               Body: body,
               ContentType: "image/webp",
               CacheControl: "public, max-age=31536000, immutable",
@@ -92,7 +101,10 @@ export function createStorageFromEnv() {
       const variants = VARIANT_SIZES.map((size) => variantKey(photoId, size));
 
       const batches = [
-        { bucket: privateBucket, keys: isPublic ? originals : [...originals, ...variants.map((k) => `variants/${k}`)] },
+        {
+          bucket: privateBucket,
+          keys: isPublic ? originals : [...originals, ...VARIANT_SIZES.map((size) => privateVariantKey(photoId, size))],
+        },
         ...(isPublic ? [{ bucket: publicBucket, keys: variants }] : []),
       ];
       for (const { bucket, keys } of batches) {

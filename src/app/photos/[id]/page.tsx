@@ -3,9 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { KeyboardNav } from "@/components/KeyboardNav";
+import { PrivateBadge } from "@/components/PrivateBadge";
 import { ShareButtons } from "@/components/ShareButtons";
 import { DeletePhotoButton } from "@/components/admin/DeletePhotoButton";
 import { getAdminIfSignedIn } from "@/lib/admin/auth";
+import { getPrivatePhotoForAdmin } from "@/lib/admin/photos";
 import { getPhoto, type ExifSummary } from "@/lib/photos";
 import { photoUrl, SITE_NAME } from "@/lib/site";
 
@@ -64,12 +66,21 @@ async function AdminActions({ photoId }: { photoId: string }) {
   );
 }
 
+// 公開写真はキャッシュから。見つからなければ、管理者にだけ非公開写真を見せる
+async function loadPhoto(id: string) {
+  const photo = await getPhoto(id);
+  if (photo) return photo;
+  const admin = await getAdminIfSignedIn();
+  return admin ? getPrivatePhotoForAdmin(id) : null;
+}
+
 async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) {
   const { id } = await params;
-  const photo = await getPhoto(id);
+  const photo = await loadPhoto(id);
   if (!photo) notFound();
 
   // フォトストリームは新しい順なので、左(前)が新しい写真、右(次)が古い写真
+  // (非公開写真では、非公開写真も含めた投稿日時の順)
   const prevHref = photo.newerId ? `/photos/${photo.newerId}` : null;
   const nextHref = photo.olderId ? `/photos/${photo.olderId}` : null;
   const exif = formatExif(photo.exif);
@@ -110,6 +121,7 @@ async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) 
       <div className="mt-6 grid gap-8 md:grid-cols-[1fr_18rem]">
         <div>
           <h1 className={photo.title ? "text-2xl font-semibold" : "sr-only"}>{photo.title || "無題の写真"}</h1>
+          {!photo.isPublic && <PrivateBadge className={photo.title ? "mt-2" : ""} />}
           {photo.description && (
             <p className="mt-3 whitespace-pre-line text-neutral-700 dark:text-neutral-300">
               {photo.description}
@@ -155,7 +167,8 @@ async function PhotoView({ params }: Pick<PageProps<"/photos/[id]">, "params">) 
               </div>
             )}
           </dl>
-          <ShareButtons url={photoUrl(photo.id)} title={photo.title} />
+          {/* 非公開写真は管理者にしか見えないので、共有ボタンは出さない */}
+          {photo.isPublic && <ShareButtons url={photoUrl(photo.id)} title={photo.title} />}
           <Suspense fallback={null}>
             <AdminActions photoId={photo.id} />
           </Suspense>

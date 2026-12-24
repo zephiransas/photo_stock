@@ -23,11 +23,16 @@ export function scaledWidth(width: number, height: number, size: number) {
 }
 
 export function srcSet(baseUrl: string, photoId: string, width: number, height: number) {
+  return srcSetFrom(width, height, (size) => variantUrl(baseUrl, photoId, size));
+}
+
+// 縮小版の URL の作り方を渡して srcset を作る(非公開写真は署名付き URL を使うため)
+export function srcSetFrom(width: number, height: number, urlFor: (size: VariantSize) => string) {
   // 元画像が小さいと同じ幅の候補が重なるので、幅ごとに最初の 1 つだけ残す
   const byWidth = new Map<number, string>();
   for (const size of VARIANT_SIZES) {
     const w = scaledWidth(width, height, size);
-    if (!byWidth.has(w)) byWidth.set(w, variantUrl(baseUrl, photoId, size));
+    if (!byWidth.has(w)) byWidth.set(w, urlFor(size));
   }
   return [...byWidth].map(([w, url]) => `${url} ${w}w`).join(", ");
 }

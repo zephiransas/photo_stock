@@ -5,6 +5,7 @@ import { revalidateTag, updateTag } from "next/cache";
 import { createSupabaseServerClient, getAdmin } from "@/lib/admin/auth";
 import { isAdminEmail } from "@/lib/admin/emails";
 import { serviceClient, type AlbumOption } from "@/lib/admin/db";
+import { getNeighborsForAdmin } from "@/lib/admin/photos";
 import { invalidatePhotoImages } from "@/lib/cdn";
 import { isUuid } from "@/lib/photos";
 import { createStorageFromEnv } from "@/lib/storage";
@@ -66,12 +67,23 @@ export async function deletePhoto(photoId: string): Promise<DeletePhotoResult> {
   if (!isUuid(photoId)) return { error: "写真の指定が正しくありません" };
 
   const db = serviceClient();
-  const [{ data: photo, error: findError }, neighbors] = await Promise.all([
-    db.from("photos").select("id, is_public").eq("id", photoId).maybeSingle<{ id: string; is_public: boolean }>(),
-    db.rpc("photo_neighbors", { target: photoId }),
-  ]);
+  const { data: photo, error: findError } = await db
+    .from("photos")
+    .select("id, is_public, posted_at")
+    .eq("id", photoId)
+    .maybeSingle<{ id: string; is_public: boolean; posted_at: string }>();
   if (findError) return { error: `写真の取得に失敗しました: ${findError.message}` };
   if (!photo) return { error: "写真が見つかりません(すでに削除されています)" };
+
+  // 消した後に移る先。詳細ページの「新しい写真・古い写真」と同じ並び(非公開写真は非公開写真も含めた並び)
+  let next: { newerId: string | null; olderId: string | null } | undefined;
+  if (photo.is_public) {
+    const { data } = await db.rpc("photo_neighbors", { target: photoId });
+    const row = (data as { newer_id: string | null; older_id: string | null }[] | null)?.[0];
+    next = row && { newerId: row.newer_id, olderId: row.older_id };
+  } else {
+    next = await getNeighborsForAdmin(photo).catch(() => undefined);
+  }
 
   try {
     await createStorageFromEnv().deletePhoto(photo.id, photo.is_public);
@@ -90,7 +102,6 @@ export async function deletePhoto(photoId: string): Promise<DeletePhotoResult> {
   if (deleteError) return { error: `写真の削除に失敗しました: ${deleteError.message}` };
 
   updateTag("photos");
-  const next = (neighbors.data as { newer_id: string | null; older_id: string | null }[] | null)?.[0];
-  const nextId = next?.older_id ?? next?.newer_id;
+  const nextId = next?.olderId ?? next?.newerId;
   redirect(nextId ? `/photos/${nextId}` : "/");
 }

@@ -367,13 +367,12 @@ export function Uploader({ albums: initialAlbums }: { albums: AlbumOption[] }) {
                   )}
                   {item.status === "processing" && <span className="text-neutral-500">処理中…</span>}
                   {item.status === "done" &&
-                    (item.isPublic ? (
+                    (
+                      // 非公開写真の詳細ページは管理者にだけ見える
                       <Link href={`/photos/${item.photoId}`} target="_blank" className="text-green-700 underline">
-                        完了・表示
+                        {item.isPublic ? "完了・表示" : "完了(非公開)・表示"}
                       </Link>
-                    ) : (
-                      <span className="text-green-700">完了(非公開)</span>
-                    ))}
+                    )}
                 </div>
               </li>
             ))}
